@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DUNE_TYPES, FIELD_BUCKET, GRID_MAX, GRID_MIN, SHADOW_SPAN, TILE_COARSE, TILE_HI, TILE_MID } from './constants.js';
 import { makeDuneField } from './dunes.js';
+import { computeRockyMesas } from './mesas.js';
 import { clamp, groundHeight, noise2, rand, ridgedNoise, smoothstep } from './noise.js';
 
 // Paleta obrigatória de Arrakis: #F2A81D, #F28E13, #F27B13, #BF491F, #591616.
@@ -150,10 +151,14 @@ export function createTerrainSystem(scene, desertMaterial) {
   outerMesh.frustumCulled = false;
   scene.add(outerMesh);
 
-  const distantFields = [];
-  const staticBuckets = new Map();
+  const decorFields = [];
+  const mountainFields = [];
+  const mountainBuckets = new Map();
+  const envBuckets = new Map();
   const songBuckets = new Map();
   const songEntries = [];
+  let rockyMesas = [];
+  let prevMesaBoxes = [];
   let staticIndexed = false;
 
   // Dunas distantes espalhadas por toda a planície vasta (r = 950..5200)
@@ -168,7 +173,7 @@ export function createTerrainSystem(scene, desertMaterial) {
       const wz = Math.sin(angle) * dist;
       const type = DUNE_TYPES[i % DUNE_TYPES.length];
       const field = makeDuneField(300 + i, R, H, 0.22 + r() * 0.35, wx, wz, type, 0);
-      distantFields.push({ x: wx, z: wz, field, limit: R * 4.45 });
+      decorFields.push({ x: wx, z: wz, field, limit: R * 4.45 });
     }
   }
 
@@ -189,15 +194,67 @@ export function createTerrainSystem(scene, desertMaterial) {
     ];
     let seed = 1200;
     for (const rg of ranges) {
-      createMountainMassif(seed++, rg.angle + (random() - 0.5) * 0.08, rg.radius, rg.length, rg.depth, rg.height, distantFields);
+      createMountainMassif(seed++, rg.angle + (random() - 0.5) * 0.08, rg.radius, rg.length, rg.depth, rg.height, mountainFields);
     }
   }
 
   function rebuildFieldIndex(songs) {
     if (!staticIndexed) {
       staticIndexed = true;
-      for (const d of distantFields) {
-        insertIntoBuckets(staticBuckets, {
+      for (const mt of mountainFields) {
+        insertIntoBuckets(mountainBuckets, {
+          field: mt.field,
+          x: mt.x,
+          z: mt.z,
+          owner: mt,
+          bounds: boundsForField(mt.field, mt.x, mt.z),
+        });
+      }
+    }
+
+    // Reposiciona mesas rochosas dinamicamente fora do raio das músicas e das cordilheiras.
+    const nextMesas = computeRockyMesas(songs, mountainFields, rockyMesas);
+    const mesasChanged =
+      nextMesas.length !== rockyMesas.length ||
+      nextMesas.some((m, idx) => !rockyMesas[idx] || m.x !== rockyMesas[idx].x || m.z !== rockyMesas[idx].z);
+    if (mesasChanged) {
+      prevMesaBoxes = rockyMesas.map((m) => boundsForField(m.field, m.x, m.z));
+      rockyMesas = nextMesas;
+    }
+
+    // Filtra dunas decorativas distantes para nunca invadirem músicas ou mesas rochosas.
+    envBuckets.clear();
+    for (const m of rockyMesas) {
+      const bounds = boundsForField(m.field, m.x, m.z);
+      m.bounds = bounds;
+      insertIntoBuckets(envBuckets, {
+        field: m.field,
+        x: m.x,
+        z: m.z,
+        owner: m,
+        bounds,
+      });
+    }
+    for (const d of decorFields) {
+      let blocked = false;
+      for (let i = 0; i < songs.length; i++) {
+        const s = songs[i];
+        if (Math.hypot(d.x - s.x, d.z - s.z) < d.limit + (s.R || 70) * 4.1 + 40) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        for (let i = 0; i < rockyMesas.length; i++) {
+          const m = rockyMesas[i];
+          if (Math.hypot(d.x - m.x, d.z - m.z) < d.limit + m.limit + 40) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked) {
+        insertIntoBuckets(envBuckets, {
           field: d.field,
           x: d.x,
           z: d.z,
@@ -206,6 +263,7 @@ export function createTerrainSystem(scene, desertMaterial) {
         });
       }
     }
+
     songBuckets.clear();
     songEntries.length = 0;
     for (const s of songs) {
@@ -222,6 +280,8 @@ export function createTerrainSystem(scene, desertMaterial) {
         insertIntoBuckets(songBuckets, entry);
       }
     }
+
+    return mesasChanged;
   }
 
   const _terrainInfo = { y: 0, lift: 0, disturb: 0, rock: 0, spice: 0 };
@@ -259,10 +319,10 @@ export function createTerrainSystem(scene, desertMaterial) {
       }
     }
 
-    const dList = staticBuckets.get(key);
-    if (dList) {
-      for (let i = 0; i < dList.length; i++) {
-        const entry = dList[i];
+    const evalEnvList = (list) => {
+      if (!list) return;
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
         const b = entry.bounds;
         if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
         const candidate = entry.field(x - entry.x, z - entry.z) - base;
@@ -270,10 +330,14 @@ export function createTerrainSystem(scene, desertMaterial) {
           lift = candidate;
           disturb = 0;
           spice = 0;
-          rock = entry.owner.isMountain ? smoothstep(35, 130, candidate) : 0;
+          if (entry.owner.isMountain) rock = smoothstep(35, 130, candidate);
+          else if (entry.owner.isMesa) rock = smoothstep(5, 16, candidate);
+          else rock = 0;
         }
       }
-    }
+    };
+    evalEnvList(envBuckets.get(key));
+    evalEnvList(mountainBuckets.get(key));
 
     const clift = lift > 0 ? lift : 0;
     out.y = base + clift;
@@ -523,29 +587,37 @@ export function createTerrainSystem(scene, desertMaterial) {
 
   function desiredChunkSpecs(songs) {
     const specs = new Map();
-    const songBoxes = songs.map((s) => ({ minX: s.x - 390, maxX: s.x + 390, minZ: s.z - 390, maxZ: s.z + 390 }));
-    const overlapsSong = (minX, maxX, minZ, maxZ, pad = 32) =>
-      songBoxes.some((b) => b.maxX + pad >= minX && b.minX - pad <= maxX && b.maxZ + pad >= minZ && b.minZ - pad <= maxZ);
+    const featureBoxes = [
+      ...songs.map((s) => ({ minX: s.x - 390, maxX: s.x + 390, minZ: s.z - 390, maxZ: s.z + 390 })),
+      ...rockyMesas.map((m) => ({
+        minX: m.x - m.limit - 40,
+        maxX: m.x + m.limit + 40,
+        minZ: m.z - m.limit - 40,
+        maxZ: m.z + m.limit + 40,
+      })),
+    ];
+    const overlapsFeature = (minX, maxX, minZ, maxZ, pad = 32) =>
+      featureBoxes.some((b) => b.maxX + pad >= minX && b.minX - pad <= maxX && b.maxZ + pad >= minZ && b.minZ - pad <= maxZ);
 
     for (let cx = GRID_MIN; cx < GRID_MAX; cx += TILE_COARSE) {
       for (let cz = GRID_MIN; cz < GRID_MAX; cz += TILE_COARSE) {
         const isInnerCore = cx >= -TILE_COARSE && cx < TILE_COARSE && cz >= -TILE_COARSE && cz < TILE_COARSE;
-        const coarseHasSong = overlapsSong(cx, cx + TILE_COARSE, cz, cz + TILE_COARSE, 64);
-        if (!isInnerCore && !coarseHasSong) {
+        const coarseHasFeature = overlapsFeature(cx, cx + TILE_COARSE, cz, cz + TILE_COARSE, 64);
+        if (!isInnerCore && !coarseHasFeature) {
           specs.set(`C:${cx}:${cz}`, { key: `C:${cx}:${cz}`, x: cx, z: cz, size: TILE_COARSE, segs: 64 });
           continue;
         }
         for (let mx = cx; mx < cx + TILE_COARSE; mx += TILE_MID) {
           for (let mz = cz; mz < cz + TILE_COARSE; mz += TILE_MID) {
-            const midHasSong = overlapsSong(mx, mx + TILE_MID, mz, mz + TILE_MID, 48);
-            if (!midHasSong) {
+            const midHasFeature = overlapsFeature(mx, mx + TILE_MID, mz, mz + TILE_MID, 48);
+            if (!midHasFeature) {
               specs.set(`M:${mx}:${mz}`, { key: `M:${mx}:${mz}`, x: mx, z: mz, size: TILE_MID, segs: 52 });
               continue;
             }
             for (let hx = mx; hx < mx + TILE_MID; hx += TILE_HI) {
               for (let hz = mz; hz < mz + TILE_MID; hz += TILE_HI) {
-                const hiHasSong = overlapsSong(hx, hx + TILE_HI, hz, hz + TILE_HI, 32);
-                specs.set(`H:${hx}:${hz}`, { key: `H:${hx}:${hz}`, x: hx, z: hz, size: TILE_HI, segs: hiHasSong ? 96 : 44 });
+                const hiHasFeature = overlapsFeature(hx, hx + TILE_HI, hz, hz + TILE_HI, 32);
+                specs.set(`H:${hx}:${hz}`, { key: `H:${hx}:${hz}`, x: hx, z: hz, size: TILE_HI, segs: hiHasFeature ? 96 : 44 });
               }
             }
           }
@@ -557,17 +629,24 @@ export function createTerrainSystem(scene, desertMaterial) {
 
   function refreshGround(songs, changedSong = null, prevBounds = null) {
     const specs = desiredChunkSpecs(songs);
-    let dirtyBounds = null;
+    const dirtyBoxes = [];
     if (changedSong && changedSong.bounds) {
       const nb = changedSong.bounds;
-      dirtyBounds = prevBounds
-        ? {
-            minX: Math.min(prevBounds.minX, nb.minX),
-            maxX: Math.max(prevBounds.maxX, nb.maxX),
-            minZ: Math.min(prevBounds.minZ, nb.minZ),
-            maxZ: Math.max(prevBounds.maxZ, nb.maxZ),
-          }
-        : nb;
+      dirtyBoxes.push(
+        prevBounds
+          ? {
+              minX: Math.min(prevBounds.minX, nb.minX),
+              maxX: Math.max(prevBounds.maxX, nb.maxX),
+              minZ: Math.min(prevBounds.minZ, nb.minZ),
+              maxZ: Math.max(prevBounds.maxZ, nb.maxZ),
+            }
+          : nb
+      );
+    }
+    if (prevMesaBoxes.length) {
+      dirtyBoxes.push(...prevMesaBoxes);
+      for (const m of rockyMesas) if (m.bounds) dirtyBoxes.push(m.bounds);
+      prevMesaBoxes = [];
     }
 
     for (const [key, chunk] of terrainChunks.entries()) {
@@ -584,14 +663,12 @@ export function createTerrainSystem(scene, desertMaterial) {
         const chunk = buildChunk(spec.x, spec.z, spec.size, spec.segs);
         terrainGroup.add(chunk.mesh);
         terrainChunks.set(key, chunk);
-      } else if (dirtyBounds) {
-        if (
-          spec.x <= dirtyBounds.maxX + 12 &&
-          spec.x + spec.size >= dirtyBounds.minX - 12 &&
-          spec.z <= dirtyBounds.maxZ + 12 &&
-          spec.z + spec.size >= dirtyBounds.minZ - 12
-        ) {
-          updateChunkRegion(existing, dirtyBounds);
+      } else if (dirtyBoxes.length) {
+        for (let bi = 0; bi < dirtyBoxes.length; bi++) {
+          const b = dirtyBoxes[bi];
+          if (spec.x <= b.maxX + 12 && spec.x + spec.size >= b.minX - 12 && spec.z <= b.maxZ + 12 && spec.z + spec.size >= b.minZ - 12) {
+            updateChunkRegion(existing, b);
+          }
         }
       }
     }
@@ -623,14 +700,26 @@ export function createTerrainSystem(scene, desertMaterial) {
     scene.remove(terrainGroup);
     scene.remove(outerMesh);
     outerGeo.dispose();
-    staticBuckets.clear();
+    mountainBuckets.clear();
+    envBuckets.clear();
     songBuckets.clear();
     songEntries.length = 0;
+    rockyMesas = [];
+  }
+
+  function isPointNearMesa(x, z, pad = 45) {
+    for (let i = 0; i < rockyMesas.length; i++) {
+      const m = rockyMesas[i];
+      if (Math.hypot(x - m.x, z - m.z) < m.limit + pad) return true;
+    }
+    return false;
   }
 
   return {
     terrainGroup,
     isStaticIndexed: () => staticIndexed,
+    getMesas: () => rockyMesas,
+    isPointNearMesa,
     rebuildFieldIndex,
     sampleTerrainInfo,
     worldTerrainHeight,

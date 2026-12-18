@@ -342,13 +342,14 @@ if(spice>0.01){
  baseTone+=spiceShimmer*(glint*0.72+ribbon*0.22*uNightFactor)*spice*sandMask;
 }
 if(rockMask>0.01){
- float strata=sin(vWorldPos.y*0.14+patchN*5.2+duneNoise(vWorldPos.xz*0.0025)*3.4)*0.5+0.5;
- float steepRock=smoothstep(0.08,0.36,slope)*rockMask;
- vec3 rockCol=mix(colBasalt,colWine,0.45+0.45*strata);
- rockCol=mix(rockCol,colRust,smoothstep(0.62,0.95,sunFacing)*0.42);
- float sandLedge=(1.0-smoothstep(0.06,0.24,slope))*rockMask*0.65;
- baseTone=mix(baseTone,rockCol,steepRock);
- baseTone=mix(baseTone,colRust,sandLedge*0.55);
+ float strata=sin(vWorldPos.y*0.18+patchN*5.2+duneNoise(vWorldPos.xz*0.004)*3.4)*0.5+0.5;
+ float grainR=duneNoise(vWorldPos.xz*0.065);
+ vec3 rockCol=mix(colBasalt,colWine,0.40+0.48*strata);
+ rockCol=mix(rockCol,colRust,smoothstep(0.56,0.94,sunFacing)*0.44);
+ rockCol*=0.86+0.24*grainR;
+ float sandLedge=(1.0-smoothstep(0.06,0.28,slope))*smoothstep(0.24,0.82,patchN)*0.50;
+ vec3 rockFinal=mix(rockCol,mix(colRust,colBasalt,0.32),sandLedge);
+ baseTone=mix(baseTone,rockFinal,rockMask);
 }
 diffuseColor.rgb=baseTone;`
       )

@@ -22,6 +22,7 @@ import {
   createThumperMarker,
 } from './outposts.js';
 import { createDesertMaterial, createDustCloudTexture, createSkyDome, makeSoftDustMaterial } from './sky.js';
+import { createSietchAssets, createSietchForMesa } from './sietches.js';
 import { createSolarState, DEFAULT_SOLAR_HOUR, evaluateSolarState } from './solar.js';
 import { createTerrainSystem } from './terrain.js';
 import { createSandwormInstance, createWormAssets, updateSandworm } from './worms.js';
@@ -117,10 +118,13 @@ export function createDuneEngine(container, callbacks = {}) {
   const dust = new THREE.Points(dustGeo, dustMat);
   scene.add(dust);
 
-  // Sistemas vivos: Thumpers, Fremen, Shai-Hulud, Ornithopters e Plumas de Vento
+  // Sistemas vivos: Thumpers, Fremen, Sietches, Shai-Hulud, Ornithopters e Plumas de Vento
   const outpostAssets = createOutpostAssets();
+  const sietchAssets = createSietchAssets();
+  const sietchGroups = [];
   const wormAssets = createWormAssets();
-  const roamingWorm = createSandwormInstance(wormAssets, dustCloudTex, terrain.worldTerrainHeight, null, 4.2);
+  const isRockBlocked = (wx, wz) => terrain.isPointNearMesa(wx, wz, 55);
+  const roamingWorm = createSandwormInstance(wormAssets, dustCloudTex, terrain.worldTerrainHeight, null, 4.2, isRockBlocked);
   scene.add(roamingWorm.group);
 
   const ornithopterAssets = createOrnithopterAssets();
@@ -214,12 +218,24 @@ void main(){
   let speed = 1;
   let fly = null;
 
+  function syncSietches() {
+    while (sietchGroups.length) {
+      clearGroup(sietchGroups.pop(), scene);
+    }
+    const mesas = terrain.getMesas();
+    for (let i = 0; i < mesas.length; i++) {
+      const sg = createSietchForMesa(sietchAssets, mesas[i], terrain.worldTerrainHeight);
+      scene.add(sg);
+      sietchGroups.push(sg);
+    }
+  }
+
   function attachDormantEffects(s, group, stagger = false) {
     if (s.forgotten > 0) {
       s.squall = createDormantSquallForSong(s, dustCloudTex, terrain.worldTerrainHeight);
       group.add(s.squall.group);
       const initT = stagger ? 3.8 + (s.seed % 14) : 4.4;
-      s.worm = createSandwormInstance(wormAssets, dustCloudTex, terrain.worldTerrainHeight, s, initT);
+      s.worm = createSandwormInstance(wormAssets, dustCloudTex, terrain.worldTerrainHeight, s, initT, isRockBlocked);
       group.add(s.worm.group);
     } else {
       s.squall = null;
@@ -261,9 +277,17 @@ void main(){
     s.group = group;
     scene.add(group);
 
+    let mesasChanged = false;
     if (refresh) {
-      terrain.rebuildFieldIndex(orderedSongs);
+      mesasChanged = terrain.rebuildFieldIndex(orderedSongs);
       terrain.refreshGround(orderedSongs, s, prevBounds);
+      if (mesasChanged) {
+        syncSietches();
+        if (roamingWorm.pathHitsRock()) roamingWorm.pickTarget();
+        for (const os of orderedSongs) {
+          if (os.worm && os.worm.pathHitsRock()) os.worm.pickTarget();
+        }
+      }
     }
 
     if (terrain.isStaticIndexed()) {
@@ -297,11 +321,38 @@ void main(){
     }
 
     const isInitial = !terrain.isStaticIndexed();
+    const findFreeSongSpot = (startIdx, placedList) => {
+      const mesas = terrain.getMesas();
+      for (let k = startIdx; k < startIdx + 240; k++) {
+        const [cx, cz] = spiral(k);
+        let ok = true;
+        for (let i = 0; i < placedList.length; i++) {
+          const p = placedList[i];
+          if (Math.hypot(cx - p.x, cz - p.z) < 420) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          for (let i = 0; i < mesas.length; i++) {
+            const m = mesas[i];
+            if (Math.hypot(cx - m.x, cz - m.z) < m.limit + 70 * 4.2 + 160) {
+              ok = false;
+              break;
+            }
+          }
+        }
+        if (ok) return [cx, cz];
+      }
+      return spiral(startIdx);
+    };
+
+    const placedSoFar = [];
     orderedSongs = reactSongs.map((rs, idx) => {
       let es = engineSongs.get(rs.id);
       const isNew = !es;
       if (!es) {
-        const [sx, sz] = spiral(idx);
+        const [sx, sz] = rs.x !== undefined && rs.z !== undefined ? [rs.x, rs.z] : findFreeSongSpot(idx, placedSoFar);
         es = {
           id: rs.id,
           title: rs.title,
@@ -311,8 +362,8 @@ void main(){
           dur: rs.dur,
           morphology: rs.morphology || pickBalancedMorphology(rs.title, reactSongs.slice(0, idx)),
           passages: rs.passages || [],
-          x: rs.x !== undefined ? rs.x : sx,
-          z: rs.z !== undefined ? rs.z : sz,
+          x: sx,
+          z: sz,
         };
         engineSongs.set(rs.id, es);
       } else {
@@ -324,6 +375,7 @@ void main(){
         es.morphology = rs.morphology || es.morphology;
         es.passages = rs.passages || [];
       }
+      placedSoFar.push(es);
       return { es, isNew };
     });
 
@@ -333,6 +385,8 @@ void main(){
       orderedSongs.forEach((es) => buildSongEntity(es, false));
       terrain.rebuildFieldIndex(orderedSongs);
       terrain.refreshGround(orderedSongs);
+      syncSietches();
+      if (roamingWorm.pathHitsRock()) roamingWorm.pickTarget();
       orderedSongs.forEach((es) => {
         if (es.mastered && !es.outpost) {
           es.outpost = createFremenOutpost(outpostAssets, es, terrain.worldTerrainHeight);
@@ -456,6 +510,8 @@ void main(){
     desert.desertUniforms.uDayFactor.value = solarState.dayFactor;
     desert.desertUniforms.uNightFactor.value = solarState.nightFactor;
     desert.desertUniforms.uNoonFactor.value = solarState.noonFactor;
+
+    sietchAssets.amberSlitMat.emissiveIntensity = 0.85 + solarState.nightFactor * 1.45;
   }
 
   function setSolarCycle({ hour, auto } = {}) {
@@ -769,10 +825,14 @@ void main(){
     orderedSongs = [];
     labelElements.clear();
 
+    while (sietchGroups.length) {
+      clearGroup(sietchGroups.pop(), scene);
+    }
     clearGroup(roamingWorm.group, scene);
     ornithopterFleet.dispose();
     ornithopterAssets.dispose();
     wormAssets.dispose();
+    sietchAssets.dispose();
     outpostAssets.dispose();
     terrain.dispose();
     sky.dispose();

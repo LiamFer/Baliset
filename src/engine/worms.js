@@ -80,7 +80,7 @@ const _swQ = new THREE.Quaternion();
 const _swM4 = new THREE.Matrix4();
 const _wormSphere = new THREE.Sphere();
 
-export function createSandwormInstance(A, dustCloudTex, worldTerrainHeight, ownerSong = null, initialTimer = 4.2) {
+export function createSandwormInstance(A, dustCloudTex, worldTerrainHeight, ownerSong = null, initialTimer = 4.2, isRockBlocked = null) {
   const vertCount = A.RING_COUNT * A.RAD_COUNT;
   const r = rand((ownerSong ? ownerSong.seed : 9071) + 731);
   const fg = ownerSong ? ownerSong.forgotten : 0;
@@ -271,21 +271,49 @@ export function createSandwormInstance(A, dustCloudTex, worldTerrainHeight, owne
     dirAngle: 0.55,
     craterA: new THREE.Vector4(0, 0, 0, 0),
     craterB: new THREE.Vector4(0, 0, 0, 0),
-    pickTarget() {
-      if (ownerSong) {
-        const m = ownerSong.heightField.meta;
-        const safeR = Math.max(Math.abs(m.uMin), Math.abs(m.uMax), m.vHalf) + 80 + 25 * girthScale;
-        const a = Math.random() * Math.PI * 2;
-        this.originX = Math.cos(a) * safeR;
-        this.originZ = Math.sin(a) * safeR;
-        this.dirAngle = a + Math.PI * 0.5 + (Math.random() - 0.5) * 0.75;
-      } else {
-        const a = Math.random() * Math.PI * 2;
-        const dist = 580 + Math.random() * 520;
-        this.originX = Math.cos(a) * dist;
-        this.originZ = Math.sin(a) * dist;
-        this.dirAngle = a + Math.PI * 0.5 + (Math.random() - 0.5) * 0.9;
+    pathHitsRock(ox0 = this.originX, oz0 = this.originZ, ang = this.dirAngle) {
+      if (!isRockBlocked) return false;
+      const ox = ownerSong ? ownerSong.x : 0;
+      const oz = ownerSong ? ownerSong.z : 0;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      const arcSpan = 185 * lengthScale;
+      for (let k = 0; k <= 5; k++) {
+        const sv = mix(-bodyLen * 0.45, arcSpan + bodyLen * 0.25, k / 5);
+        if (isRockBlocked(ox + ox0 + ca * sv, oz + oz0 + sa * sv)) return true;
       }
+      return false;
+    },
+    pickTarget() {
+      let fallback = null;
+      for (let attempt = 0; attempt < 18; attempt++) {
+        let candX, candZ, candAng;
+        if (ownerSong) {
+          const m = ownerSong.heightField.meta;
+          const safeR = Math.max(Math.abs(m.uMin), Math.abs(m.uMax), m.vHalf) + 80 + 25 * girthScale;
+          const a = Math.random() * Math.PI * 2;
+          candX = Math.cos(a) * safeR;
+          candZ = Math.sin(a) * safeR;
+          candAng = a + Math.PI * 0.5 + (Math.random() - 0.5) * 0.75;
+        } else {
+          const a = Math.random() * Math.PI * 2;
+          const dist = 580 + Math.random() * 520;
+          candX = Math.cos(a) * dist;
+          candZ = Math.sin(a) * dist;
+          candAng = a + Math.PI * 0.5 + (Math.random() - 0.5) * 0.9;
+        }
+        if (!fallback) fallback = { candX, candZ, candAng };
+        if (!this.pathHitsRock(candX, candZ, candAng)) {
+          this.originX = candX;
+          this.originZ = candZ;
+          this.dirAngle = candAng;
+          this.groundDirty = true;
+          return;
+        }
+      }
+      this.originX = fallback.candX;
+      this.originZ = fallback.candZ;
+      this.dirAngle = fallback.candAng;
       this.groundDirty = true;
     },
   };
