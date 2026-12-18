@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, hash, mix, rand } from './noise.js';
+import { clamp, hash, mix, noise2, rand } from './noise.js';
 import { markShared } from './outposts.js';
 
 export function createRouteAssets() {
@@ -96,17 +96,33 @@ function getOutpostWorldPos(s) {
   return { x: s.x + ox, z: s.z + oz };
 }
 
-// Gera uma polilinha suavizada entre dois territórios contornando dunas, cristas e mesas rochosas.
+// Gera uma polilinha sinuosa procedural entre dois territórios contornando dunas, cristas e mesas rochosas.
 function routeBetween(songA, songB, allSongs, mesas, sampleTerrainInfo) {
   const start = getOutpostWorldPos(songA);
   const end = getOutpostWorldPos(songB);
-  const directDist = Math.hypot(end.x - start.x, end.z - start.z);
-  const steps = Math.max(10, Math.ceil(directDist / 34));
+  const directDist = Math.hypot(end.x - start.x, end.z - start.z) || 1;
+  const steps = Math.max(12, Math.ceil(directDist / 30));
 
+  const perpX = -(end.z - start.z) / directDist;
+  const perpZ = (end.x - start.x) / directDist;
+  const pairKey = songA.id < songB.id ? `${songA.id}:${songB.id}` : `${songB.id}:${songA.id}`;
+  const routeSeed = hash(pairKey);
+  const rr = rand(routeSeed);
+  const swayAmp = clamp(directDist * (0.11 + rr() * 0.08), 38, 135) * (rr() < 0.5 ? 1 : -1);
+  const waveCycles = rr() < 0.62 ? 2.0 : 1.25;
+  const waveSkew = (rr() - 0.5) * 0.5;
+
+  const rest = [];
   const pts = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    pts.push({ x: mix(start.x, end.x, t), z: mix(start.z, end.z, t) });
+    const env = Math.sin(t * Math.PI);
+    const nLat = noise2(t * 3.4, routeSeed * 0.017, routeSeed + 19) * swayAmp * 0.34;
+    const meander = env * (swayAmp * Math.sin(t * Math.PI * waveCycles + waveSkew * t) + nLat);
+    const rx = mix(start.x, end.x, t) + perpX * meander;
+    const rz = mix(start.z, end.z, t) + perpZ * meander;
+    rest.push({ x: rx, z: rz });
+    pts.push({ x: rx, z: rz });
   }
 
   const obstacles = [];
@@ -129,9 +145,11 @@ function routeBetween(songA, songB, allSongs, mesas, sampleTerrainInfo) {
       const prev = pts[i - 1];
       const next = pts[i + 1];
 
-      // Tensão elástica suave para manter curvas orgânicas.
-      p.x = mix(p.x, (prev.x + next.x) * 0.5, 0.32);
-      p.z = mix(p.z, (prev.z + next.z) * 0.5, 0.32);
+      // Tensão elástica suave + mola para o meandro natural no deserto aberto.
+      p.x = mix(p.x, (prev.x + next.x) * 0.5, 0.28);
+      p.z = mix(p.z, (prev.z + next.z) * 0.5, 0.28);
+      p.x = mix(p.x, rest[i].x, 0.08);
+      p.z = mix(p.z, rest[i].z, 0.08);
 
       // Repulsão de mesas rochosas e dunas no caminho.
       for (let oi = 0; oi < obstacles.length; oi++) {
