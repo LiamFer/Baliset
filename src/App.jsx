@@ -3,9 +3,11 @@ import { Hud } from './components/Hud.jsx';
 import { LoadingScreen } from './components/LoadingScreen.jsx';
 import { MapLabels } from './components/MapLabels.jsx';
 import { SearchDock } from './components/SearchDock.jsx';
+import { SolarControl } from './components/SolarControl.jsx';
 import { SongPanel } from './components/SongPanel.jsx';
 import { Toast } from './components/Toast.jsx';
 import { createDuneEngine } from './engine/DuneEngine.js';
+import { DEFAULT_SOLAR_HOUR } from './engine/solar.js';
 import { createPlayerAdapter } from './services/playerAdapter.js';
 import { createSongRecord, getInitialSongs } from './services/songService.js';
 
@@ -23,6 +25,8 @@ export default function App() {
   const [markIn, setMarkIn] = useState(null);
   const [markOut, setMarkOut] = useState(null);
   const [loaded, setLoaded] = useState(false);
+  const [solarHour, setSolarHour] = useState(DEFAULT_SOLAR_HOUR);
+  const [solarAuto, setSolarAuto] = useState(false);
   const [toast, setToast] = useState({ message: '', visible: false });
 
   const player = useMemo(() => createPlayerAdapter(engineRef), []);
@@ -74,6 +78,9 @@ export default function App() {
           prev.map((s) => (s.id === songId && Math.abs(s.minutes - nextMinutes) >= 0.05 ? { ...s, minutes: nextMinutes } : s))
         );
       },
+      onSolarHourUpdate: (nextHour) => {
+        setSolarHour(nextHour);
+      },
       onReady: () => {
         setTimeout(() => setLoaded(true), 550);
       },
@@ -95,6 +102,13 @@ export default function App() {
   useEffect(() => {
     player.sync({ playing, speed, currentPassageIndex });
   }, [playing, speed, currentPassageIndex, player]);
+
+  // Sincroniza ciclo solar (hora e avanço automático) com o motor 3D.
+  useEffect(() => {
+    if (engineRef.current) {
+      engineRef.current.setSolarCycle({ hour: solarHour, auto: solarAuto });
+    }
+  }, [solarHour, solarAuto]);
 
   // Atalho ESC para fechar painel ou voltar à visão geral.
   useEffect(() => {
@@ -189,10 +203,21 @@ export default function App() {
     showToast('O território ficou mais tempo sem ser explorado.');
   };
 
+  const handleSolarHourChange = (nextHour) => {
+    setSolarAuto(false);
+    setSolarHour(nextHour);
+  };
+
   return (
     <div ref={containerRef} style={{ position: 'fixed', inset: 0 }}>
       <LoadingScreen hidden={loaded} />
       <Hud songCount={songs.length} />
+      <SolarControl
+        hour={solarHour}
+        auto={solarAuto}
+        onChangeHour={handleSolarHourChange}
+        onToggleAuto={() => setSolarAuto((a) => !a)}
+      />
       <MapLabels songs={songs} registerLabel={registerLabel} />
       <SearchDock onAddSong={handleAddSong} />
       <SongPanel

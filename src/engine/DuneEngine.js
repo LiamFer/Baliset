@@ -22,6 +22,7 @@ import {
   createThumperMarker,
 } from './outposts.js';
 import { createDesertMaterial, createDustCloudTexture, createSkyDome, makeSoftDustMaterial } from './sky.js';
+import { createSolarState, DEFAULT_SOLAR_HOUR, evaluateSolarState } from './solar.js';
 import { createTerrainSystem } from './terrain.js';
 import { createSandwormInstance, createWormAssets, updateSandworm } from './worms.js';
 
@@ -63,12 +64,17 @@ export function createDuneEngine(container, callbacks = {}) {
   controls.target.set(0, 0, 0);
   controls.screenSpacePanning = false;
 
-  const SUN_DIR = new THREE.Vector3(...SUN_DIR_COMPONENTS).normalize();
-  const hemiLight = new THREE.HemisphereLight(0xF28E13, 0x591616, 0.58);
+  const solarState = createSolarState();
+  let solarHour = DEFAULT_SOLAR_HOUR;
+  let solarAuto = false;
+  let lastReportedHour = solarHour;
+  evaluateSolarState(solarHour, solarState);
+
+  const hemiLight = new THREE.HemisphereLight(solarState.hemiSkyColor, solarState.hemiGroundColor, solarState.hemiIntensity);
   scene.add(hemiLight);
 
-  const sun = new THREE.DirectionalLight(PALETTE.gold, 2.95);
-  sun.position.copy(SUN_DIR).multiplyScalar(2200);
+  const sun = new THREE.DirectionalLight(solarState.keyLightColor, solarState.keyLightIntensity);
+  sun.position.copy(solarState.keyLightDir).multiplyScalar(2200);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.near = 200;
@@ -82,15 +88,15 @@ export function createDuneEngine(container, callbacks = {}) {
   scene.add(sun);
   scene.add(sun.target);
 
-  const fillLight = new THREE.DirectionalLight(0xBF491F, 0.36);
+  const fillLight = new THREE.DirectionalLight(solarState.fillColor, solarState.fillIntensity);
   fillLight.position.set(760, 260, 640);
   scene.add(fillLight);
 
   // Céu, material do deserto e terreno
-  const sky = createSkyDome(SUN_DIR);
+  const sky = createSkyDome(solarState.sunDir);
   scene.add(sky.skyMesh);
 
-  const desert = createDesertMaterial(SUN_DIR);
+  const desert = createDesertMaterial(solarState.sunDir);
   const terrain = createTerrainSystem(scene, desert.desertMaterial);
 
   const dustCloudTex = createDustCloudTexture();
@@ -422,6 +428,47 @@ void main(){
     else labelElements.delete(id);
   }
 
+  function applySolarToScene() {
+    evaluateSolarState(solarHour, solarState);
+    sun.color.copy(solarState.keyLightColor);
+    sun.intensity = solarState.keyLightIntensity;
+    hemiLight.color.copy(solarState.hemiSkyColor);
+    hemiLight.groundColor.copy(solarState.hemiGroundColor);
+    hemiLight.intensity = solarState.hemiIntensity;
+    fillLight.color.copy(solarState.fillColor);
+    fillLight.intensity = solarState.fillIntensity;
+
+    scene.background.copy(solarState.backgroundColor);
+    scene.fog.color.copy(solarState.horizonColor);
+    scene.fog.density = solarState.fogDensity;
+    renderer.toneMappingExposure = solarState.exposure;
+
+    sky.skyUniforms.uSunDir.value.copy(solarState.sunDir);
+    sky.skyUniforms.uMoon1Dir.value.copy(solarState.moon1Dir);
+    sky.skyUniforms.uMoon2Dir.value.copy(solarState.moon2Dir);
+    sky.skyUniforms.uDayFactor.value = solarState.dayFactor;
+    sky.skyUniforms.uNightFactor.value = solarState.nightFactor;
+    sky.skyUniforms.uNoonFactor.value = solarState.noonFactor;
+    sky.skyUniforms.uColHorizon.value.copy(solarState.horizonColor);
+
+    desert.desertUniforms.uSunDir.value.copy(solarState.sunDir);
+    desert.desertUniforms.uLightDir.value.copy(solarState.keyLightDir);
+    desert.desertUniforms.uDayFactor.value = solarState.dayFactor;
+    desert.desertUniforms.uNightFactor.value = solarState.nightFactor;
+    desert.desertUniforms.uNoonFactor.value = solarState.noonFactor;
+  }
+
+  function setSolarCycle({ hour, auto } = {}) {
+    if (typeof hour === 'number' && !Number.isNaN(hour)) {
+      solarHour = ((hour % 24) + 24) % 24;
+      lastReportedHour = solarHour;
+    }
+    if (typeof auto === 'boolean') {
+      solarAuto = auto;
+    }
+    applySolarToScene();
+  }
+
   const onControlsStart = () => {
     fly = null;
   };
@@ -514,6 +561,15 @@ void main(){
     desert.desertUniforms.uTime.value = elapsed;
     sky.skyUniforms.uTime.value = elapsed;
 
+    if (solarAuto) {
+      solarHour = (solarHour + dt * 0.45) % 24;
+      if (Math.abs(solarHour - lastReportedHour) >= 0.04 || solarHour < lastReportedHour) {
+        lastReportedHour = solarHour;
+        if (callbacks.onSolarHourUpdate) callbacks.onSolarHourUpdate(solarHour);
+      }
+    }
+    applySolarToScene();
+
     if (fly) {
       const k = 1 - Math.exp(-4.4 * dt);
       camera.position.lerp(fly.position, k);
@@ -530,7 +586,7 @@ void main(){
     const snap = 32;
     sunTargetSnapped.set(Math.round(controls.target.x / snap) * snap, 0, Math.round(controls.target.z / snap) * snap);
     sun.target.position.copy(sunTargetSnapped);
-    sun.position.copy(sunTargetSnapped).addScaledVector(SUN_DIR, 2200);
+    sun.position.copy(sunTargetSnapped).addScaledVector(solarState.keyLightDir, 2200);
     sun.target.updateMatrixWorld();
     terrain.updateShadowCulling(sunTargetSnapped.x, sunTargetSnapped.z, SHADOW_SPAN);
 
@@ -581,7 +637,7 @@ void main(){
       s.marks.forEach((m, i) => {
         const active = selectedId === s.id && currentPassageIndex === i;
         m.gemMat.emissive.setHex(active ? 0xF2A81D : 0x591616);
-        m.gemMat.emissiveIntensity = active ? 1.8 : 0.35;
+        m.gemMat.emissiveIntensity = active ? 1.8 : 0.35 + solarState.nightFactor * 0.55;
         if (active && playing) {
           const beat = (elapsed * 1.45) % 1;
           const lift = beat < 0.78 ? beat / 0.78 : Math.pow(1 - (beat - 0.78) / 0.22, 2.2);
@@ -740,6 +796,7 @@ void main(){
     selectSong,
     focusOverview,
     setPlayback,
+    setSolarCycle,
     setLabelElement,
     dispose,
   };

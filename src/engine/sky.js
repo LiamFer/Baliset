@@ -5,6 +5,11 @@ import { clamp, noise2, smoothstep } from './noise.js';
 export function createSkyDome(sunDir) {
   const skyUniforms = {
     uSunDir: { value: sunDir.clone() },
+    uMoon1Dir: { value: new THREE.Vector3(0.4, 0.4, -0.8).normalize() },
+    uMoon2Dir: { value: new THREE.Vector3(-0.3, 0.5, -0.8).normalize() },
+    uDayFactor: { value: 1 },
+    uNightFactor: { value: 0 },
+    uNoonFactor: { value: 0 },
     uTime: { value: 0 },
     uColGold: { value: new THREE.Color(PALETTE.gold) },
     uColOrange: { value: new THREE.Color(PALETTE.orange) },
@@ -29,6 +34,11 @@ void main(){
 }`,
     fragmentShader: `
 uniform vec3 uSunDir;
+uniform vec3 uMoon1Dir;
+uniform vec3 uMoon2Dir;
+uniform float uDayFactor;
+uniform float uNightFactor;
+uniform float uNoonFactor;
 uniform float uTime;
 uniform vec3 uColGold;
 uniform vec3 uColOrange;
@@ -39,6 +49,7 @@ uniform vec3 uColHorizon;
 varying vec3 vSkyDir;
 
 float skyHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
+float skyHash3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453123);}
 float skyNoise(vec2 p){
  vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);
  return mix(mix(skyHash(i),skyHash(i+vec2(1.0,0.0)),u.x),mix(skyHash(i+vec2(0.0,1.0)),skyHash(i+vec2(1.0,1.0)),u.x),u.y);
@@ -47,6 +58,36 @@ float skyFbm(vec2 p){
  float v=0.0,a=0.5;
  for(int i=0;i<4;i++){v+=a*skyNoise(p);p=p*2.03+vec2(17.1,31.7);a*=0.5;}
  return v;
+}
+
+vec3 renderMoon(vec3 dir, vec3 moonDir, vec3 sunDir, float radius, vec3 tint, float isSecond, float moonVis){
+ vec3 upRef=abs(moonDir.y)<0.95?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0);
+ vec3 mRight=normalize(cross(upRef,moonDir));
+ vec3 mUp=cross(moonDir,mRight);
+ float muM=dot(dir,moonDir);
+ float ang=acos(clamp(muM,-1.0,1.0));
+ float disc=(1.0-smoothstep(radius*0.88,radius*1.03,ang))*moonVis;
+ float halo=exp(-ang*22.0)*0.28+exp(-ang*6.5)*0.11;
+ vec3 outCol=tint*halo*moonVis;
+ if(disc>0.002){
+  vec2 local=vec2(dot(dir,mRight),dot(dir,mUp))/radius;
+  float r2=clamp(dot(local,local),0.0,1.0);
+  float nz=sqrt(max(0.0,1.0-r2));
+  vec3 surfN=normalize(mRight*local.x+mUp*local.y+moonDir*nz);
+  float phaseLight=clamp(dot(surfN,normalize(sunDir))*0.55+0.48,0.34,1.0);
+  float craters=skyFbm(local*3.6+vec2(isSecond*5.3,1.7));
+  float mare=smoothstep(0.42,0.74,skyFbm(local*1.9+vec2(isSecond*3.1,2.4)));
+  if(isSecond>0.5){
+   // Marca sutil inspirada na silhueta do camundongo do deserto em Muad'Dib.
+   float mouseBody=exp(-pow(length((local-vec2(-0.08,-0.04))*vec2(1.4,1.9)),2.0)*5.5);
+   float mouseEar=exp(-pow(length((local-vec2(0.16,0.16))*vec2(2.4,2.4)),2.0)*6.0);
+   mare=clamp(mare*0.6+max(mouseBody,mouseEar)*0.65,0.0,1.0);
+  }
+  vec3 moonSurf=mix(tint*1.28,tint*0.68,mare*0.52+craters*0.24);
+  float limbDark=mix(0.76,1.0,pow(nz,0.45));
+  outCol=mix(outCol,moonSurf*phaseLight*limbDark,disc);
+ }
+ return outCol;
 }
 
 void main(){
@@ -64,44 +105,82 @@ void main(){
  vec3 gRust=pow(uColRust,vec3(2.2));
  vec3 gWine=pow(uColWine,vec3(2.2));
 
- // Gradiente atmosférico principal: vinho profundo no zênite, ferrugem e âmbar no horizonte.
- vec3 zenithCol=gWine*0.56;
- vec3 midSkyCol=mix(gWine,gRust,0.52);
- vec3 lowSkyCol=mix(gRust,gHot,0.45+0.42*sunAlign);
- vec3 col=mix(lowSkyCol,midSkyCol,smoothstep(0.03,0.34,up));
- col=mix(col,zenithCol,smoothstep(0.24,0.88,up));
+ // Céu diurno (alvorada/crepúsculo -> sol alto sem estourar contraste).
+ vec3 zenithDay=mix(gWine*0.56,mix(gWine,gRust,0.22)*0.54,uNoonFactor);
+ vec3 midDay=mix(mix(gWine,gRust,0.52),mix(gWine,gRust,0.68),uNoonFactor);
+ vec3 lowDay=mix(mix(gRust,gHot,0.45+0.42*sunAlign),mix(gRust,gHot,0.32+0.34*sunAlign),uNoonFactor);
+ vec3 dayCol=mix(lowDay,midDay,smoothstep(0.03,0.34,up));
+ dayCol=mix(dayCol,zenithDay,smoothstep(0.24,0.88,up));
 
- // Espalhamento direcional (Mie) quente ao redor do azimute do Sol.
- float mieBroad=pow(max(0.0,mu),3.0)*(1.0-smoothstep(0.22,0.88,up));
- float mieInner=pow(max(0.0,mu),12.0)*(1.0-smoothstep(0.45,0.95,up));
- col=mix(col,gOrange,mieBroad*0.55);
- col+=gGold*mieInner*0.38;
+ // Céu noturno: vinho-obsidiana profundo com poeira ferrugem no horizonte (nunca breu absoluto).
+ vec3 zenithNight=gWine*0.16;
+ vec3 midNight=gWine*0.32;
+ vec3 lowNight=mix(gWine*0.68,gRust*0.38,0.42);
+ vec3 nightCol=mix(lowNight,midNight,smoothstep(0.02,0.36,up));
+ nightCol=mix(nightCol,zenithNight,smoothstep(0.22,0.88,up));
+
+ vec3 col=mix(nightCol,dayCol,uDayFactor);
+
+ // Espalhamento direcional (Mie) quente ao redor do Sol (inclusive brilho crepuscular residual).
+ float sunGlowMask=smoothstep(-0.14,0.06,sDir.y);
+ float mieBroad=pow(max(0.0,mu),3.0)*(1.0-smoothstep(0.22,0.88,up))*sunGlowMask;
+ float mieInner=pow(max(0.0,mu),12.0)*(1.0-smoothstep(0.45,0.95,up))*sunGlowMask;
+ col=mix(col,gOrange,mieBroad*(0.55*uDayFactor+0.28*(1.0-uDayFactor)));
+ col+=gGold*mieInner*0.38*uDayFactor;
+
+ // Estrelas sutis de Arrakis no zênite noturno (filtradas pela poeira do horizonte).
+ if(uNightFactor>0.02){
+  vec3 starCell=floor(dir*190.0);
+  float starRnd=skyHash3(starCell);
+  if(starRnd>0.991){
+   vec3 cellCenter=normalize(starCell+0.5);
+   float starDist=length(dir-cellCenter)*190.0;
+   float twinkle=0.72+0.28*sin(uTime*1.6+starRnd*120.0);
+   float starMask=smoothstep(0.08,0.36,up)*uNightFactor*(1.0-smoothstep(0.10,0.42,starDist));
+   col+=mix(vec3(1.0,0.88,0.68),gGold*1.2,0.28)*starMask*twinkle*0.65;
+  }
+ }
 
  // Camadas estratificadas de poeira suspensa no ar de Arrakis.
  float az=atan(dir.z,dir.x);
  vec2 dustUv=vec2(az*2.2+uTime*0.0025,up*15.0);
  float dustBands=skyFbm(dustUv*vec2(1.0,0.45)+vec2(skyFbm(dustUv*0.6),0.0));
  float dustMask=smoothstep(0.015,0.12,up)*(1.0-smoothstep(0.18,0.48,up));
- vec3 dustTint=mix(gWine*0.85,gOrange*1.15,pow(sunAlign,2.4));
+ vec3 dayDust=mix(gWine*0.85,gOrange*1.15,pow(sunAlign,2.4));
+ vec3 nightDust=mix(gWine*0.45,gRust*0.65,0.4);
+ vec3 dustTint=mix(nightDust,dayDust,uDayFactor);
  col=mix(col,dustTint,smoothstep(0.42,0.82,dustBands)*dustMask*0.28);
 
- // Disco solar perfeitamente circular, corona luminosa e difusão na poeira.
+ // Disco solar acima do horizonte.
+ float horizonClip=smoothstep(-0.015,0.015,dir.y);
+ float sunAbove=smoothstep(-0.08,0.04,sDir.y);
  float sunRadius=0.028;
  float limb=clamp(1.0-ang/sunRadius,0.0,1.0);
- float disc=1.0-smoothstep(sunRadius*0.90,sunRadius*1.03,ang);
- float corona=exp(-ang*26.0)*0.95+exp(-ang*7.5)*0.36;
- float halo=pow(max(0.0,mu),32.0)*0.40;
+ float disc=(1.0-smoothstep(sunRadius*0.90,sunRadius*1.03,ang))*horizonClip*sunAbove;
+ float corona=(exp(-ang*26.0)*0.95+exp(-ang*7.5)*0.36)*sunAbove;
+ float halo=pow(max(0.0,mu),32.0)*0.40*sunAbove;
  vec3 sunCore=mix(gGold*1.75,vec3(2.2,1.55,0.68),pow(limb,0.55));
- col+=gGold*corona*0.72+gOrange*halo*0.65;
+ col+=(gGold*corona*0.72+gOrange*halo*0.65)*horizonClip;
  col=mix(col,sunCore,disc);
+
+ // As duas luas de Arrakis: Krelln (maior) e Muad'Dib (menor).
+ float moonShow=smoothstep(0.32,-0.04,sDir.y)*horizonClip;
+ if(moonShow>0.01){
+  vec3 m1Dir=normalize(uMoon1Dir);
+  vec3 m2Dir=normalize(uMoon2Dir);
+  float m1Vis=moonShow*smoothstep(-0.02,0.05,m1Dir.y);
+  float m2Vis=moonShow*smoothstep(-0.02,0.05,m2Dir.y);
+  col+=renderMoon(dir,m1Dir,sDir,0.031,mix(gGold,vec3(0.95,0.78,0.52),0.45),0.0,m1Vis);
+  col+=renderMoon(dir,m2Dir,sDir,0.020,mix(gOrange,vec3(0.92,0.68,0.44),0.38),1.0,m2Vis);
+ }
 
  gl_FragColor=vec4(col,1.0);
  #include <tonemapping_fragment>
  #include <encodings_fragment>
 
  // Fusão exata em sRGB com a neblina direcional do terreno na linha do horizonte.
- vec3 hazeCol=mix(uColHorizon,uColOrange,pow(sunAlign,4.0)*0.55);
- hazeCol=mix(hazeCol,uColGold,pow(sunAlign,10.0)*0.32);
+ vec3 hazeCol=mix(uColHorizon,uColOrange,pow(sunAlign,4.0)*0.55*uDayFactor);
+ hazeCol=mix(hazeCol,uColGold,pow(sunAlign,10.0)*0.32*uDayFactor);
  float horizonBlend=smoothstep(0.075,0.001,up)*(1.0-disc*0.78);
  gl_FragColor.rgb=mix(gl_FragColor.rgb,hazeCol,horizonBlend);
 }`,
@@ -121,10 +200,14 @@ void main(){
 }
 
 // Material compartilhado do deserto com ripples eólicos na areia, estratificação rochosa
-// nas cordilheiras e resposta tonal fiel à paleta obrigatória.
+// nas cordilheiras e resposta tonal fiel à paleta obrigatória (dia e noite lunar).
 export function createDesertMaterial(sunDir) {
   const desertUniforms = {
     uSunDir: { value: sunDir.clone() },
+    uLightDir: { value: sunDir.clone() },
+    uDayFactor: { value: 1 },
+    uNightFactor: { value: 0 },
+    uNoonFactor: { value: 0 },
     uTime: { value: 0 },
     uColOrange: { value: new THREE.Color(PALETTE.orange) },
     uColGold: { value: new THREE.Color(PALETTE.gold) },
@@ -139,6 +222,10 @@ export function createDesertMaterial(sunDir) {
 
   desertMaterial.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = desertUniforms.uSunDir;
+    shader.uniforms.uLightDir = desertUniforms.uLightDir;
+    shader.uniforms.uDayFactor = desertUniforms.uDayFactor;
+    shader.uniforms.uNightFactor = desertUniforms.uNightFactor;
+    shader.uniforms.uNoonFactor = desertUniforms.uNoonFactor;
     shader.uniforms.uTime = desertUniforms.uTime;
     shader.uniforms.uColOrange = desertUniforms.uColOrange;
     shader.uniforms.uColGold = desertUniforms.uColGold;
@@ -186,6 +273,10 @@ varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying vec4 vTerrainData;
 uniform vec3 uSunDir;
+uniform vec3 uLightDir;
+uniform float uDayFactor;
+uniform float uNightFactor;
+uniform float uNoonFactor;
 uniform float uTime;
 uniform vec3 uColOrange;
 uniform vec3 uColGold;
@@ -200,7 +291,7 @@ float duneNoise(vec2 p){
         '#include <color_fragment>',
         `#include <color_fragment>
 vec3 wn=normalize(vWorldNormal);
-float sunFacing=clamp(dot(wn,normalize(uSunDir))*.5+.5,0.0,1.0);
+float sunFacing=clamp(dot(wn,normalize(uLightDir))*.5+.5,0.0,1.0);
 float slope=1.0-clamp(wn.y,0.0,1.0);
 float lift=vTerrainData.x;
 float disturbed=vTerrainData.y;
@@ -215,13 +306,14 @@ vec3 colHot=vec3(0.949,0.482,0.075);
 vec3 colOrange=vec3(0.949,0.557,0.075);
 vec3 colGold=vec3(0.949,0.659,0.114);
 float sandMask=1.0-rockMask;
-float crestHighlight=smoothstep(0.50,0.92,sunFacing)*smoothstep(1.5,24.0,lift)*sandMask*(1.0-disturbed*0.86);
+float noonTame=1.0-uNoonFactor*0.48;
+float crestHighlight=smoothstep(0.54,0.92,sunFacing)*smoothstep(1.5,24.0,lift)*sandMask*(1.0-disturbed*0.86);
 float leeShadow=smoothstep(0.55,0.14,sunFacing)*smoothstep(0.05,0.42,slope)*sandMask;
 vec3 baseTone=mix(diffuseColor.rgb,colRust,0.22*patchN);
-baseTone=mix(baseTone,colHot,smoothstep(0.58,0.88,sunFacing)*0.20*sandMask*(1.0-disturbed*0.85));
-baseTone=mix(baseTone,colOrange,crestHighlight*0.42);
-baseTone=mix(baseTone,colGold,crestHighlight*smoothstep(0.45,0.95,grain)*0.34);
-baseTone=mix(baseTone,colWine,leeShadow*0.58);
+baseTone=mix(baseTone,colHot,smoothstep(0.62,0.90,sunFacing)*0.20*noonTame*sandMask*(1.0-disturbed*0.85));
+baseTone=mix(baseTone,colOrange,crestHighlight*mix(0.42,0.34,uNightFactor)*noonTame);
+baseTone=mix(baseTone,colGold,crestHighlight*smoothstep(0.45,0.95,grain)*mix(0.34,0.24,uNightFactor)*noonTame);
+baseTone=mix(baseTone,colWine,leeShadow*mix(0.58,0.44,uNightFactor));
 vec3 dormantCol=mix(colWine*0.74,colBasalt,0.34+0.36*patchN);
 baseTone=mix(baseTone,dormantCol,disturbed*0.64*sandMask);
 float wChurn=0.0;
@@ -241,20 +333,19 @@ if(spice>0.01){
  float shimmerWave=0.5+0.5*sin(vWorldPos.x*0.42-vWorldPos.z*0.36+uTime*1.8+patchN*8.0);
  vec2 microCell=floor(vWorldPos.xz*2.4);
  float microRand=duneHash(microCell);
- vec3 halfVec=normalize(normalize(uSunDir)+normalize(cameraPosition-vWorldPos));
+ vec3 halfVec=normalize(normalize(uLightDir)+normalize(cameraPosition-vWorldPos));
  float specView=pow(max(dot(wn,halfVec),0.0),14.0);
  float glint=step(0.82,microRand)*(0.35+0.65*sin(uTime*3.8+microRand*48.0))*(0.35+0.65*specView);
  vec3 spiceCol=mix(spiceDeep,spiceCinnamon,0.35+0.55*sunFacing);
  spiceCol=mix(spiceCol,spiceShimmer,ribbon*0.38*shimmerWave);
  baseTone=mix(baseTone,spiceCol,clamp(spice*0.86,0.0,0.88)*sandMask);
- baseTone+=spiceShimmer*glint*spice*0.72*sandMask;
+ baseTone+=spiceShimmer*(glint*0.72+ribbon*0.22*uNightFactor)*spice*sandMask;
 }
 if(rockMask>0.01){
  float strata=sin(vWorldPos.y*0.14+patchN*5.2+duneNoise(vWorldPos.xz*0.0025)*3.4)*0.5+0.5;
  float steepRock=smoothstep(0.08,0.36,slope)*rockMask;
  vec3 rockCol=mix(colBasalt,colWine,0.45+0.45*strata);
  rockCol=mix(rockCol,colRust,smoothstep(0.62,0.95,sunFacing)*0.42);
- // Areia soprada pelo vento pousa nos platôs e encostas suaves da rocha.
  float sandLedge=(1.0-smoothstep(0.06,0.24,slope))*rockMask*0.65;
  baseTone=mix(baseTone,rockCol,steepRock);
  baseTone=mix(baseTone,colRust,sandLedge*0.55);
@@ -285,8 +376,8 @@ if(rippleFade>0.005){
  float fogFactor=1.0-exp(-fogDensity*fogDensity*fogDepth*fogDepth);
  vec3 viewDirW=normalize(vWorldPos-cameraPosition);
  float fogSunAlign=clamp(dot(viewDirW,normalize(uSunDir))*0.5+0.5,0.0,1.0);
- vec3 fogHaze=mix(fogColor,uColOrange,pow(fogSunAlign,4.0)*0.55);
- fogHaze=mix(fogHaze,uColGold,pow(fogSunAlign,10.0)*0.32);
+ vec3 fogHaze=mix(fogColor,uColOrange,pow(fogSunAlign,4.0)*0.55*uDayFactor);
+ fogHaze=mix(fogHaze,uColGold,pow(fogSunAlign,10.0)*0.32*uDayFactor);
  gl_FragColor.rgb=mix(gl_FragColor.rgb,fogHaze,fogFactor);
 #endif`
       );
