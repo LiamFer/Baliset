@@ -17,12 +17,13 @@ export function createRouteAssets() {
   const trailMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    side: THREE.DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
     uniforms: {
-      uColorDark: { value: new THREE.Color(0x6D2615) },
-      uColorWarm: { value: new THREE.Color(0xA6421C) },
+      uColorDark: { value: new THREE.Color(0x521B11) },
+      uColorWarm: { value: new THREE.Color(0x8F3416) },
       uNightFactor: { value: 0 },
     },
     vertexShader: `
@@ -54,8 +55,8 @@ void main(){
  float mask=(trackL*0.55+trackR*0.35)*(0.55+0.45*n)*(1.0-smoothstep(0.45,0.98,edge+n*0.16))*endFade;
  if(mask<0.02)discard;
  vec3 col=mix(uColorDark,uColorWarm,0.35+0.4*n);
- col*=mix(1.0,0.58,uNightFactor);
- gl_FragColor=vec4(col,mask*mix(0.42,0.32,uNightFactor));
+ col*=mix(1.0,0.62,uNightFactor);
+ gl_FragColor=vec4(col,mask*mix(0.62,0.44,uNightFactor));
 }`,
   });
 
@@ -115,22 +116,22 @@ function routeBetween(songA, songB, allSongs, mesas, sampleTerrainInfo) {
   for (const s of allSongs) {
     if (s === songA || s === songB) {
       // Contorna o núcleo alto da própria duna de origem/destino, mantendo passagem livre até o acampamento.
-      obstacles.push({ x: s.x, z: s.z, r: (s.R || 55) * 0.92 });
+      obstacles.push({ x: s.x, z: s.z, r: (s.R || 55) * 1.15 });
     } else {
-      obstacles.push({ x: s.x, z: s.z, r: (s.R || 55) * 2.55 + 28 });
+      obstacles.push({ x: s.x, z: s.z, r: (s.R || 55) * 3.1 + 30 });
     }
   }
 
   const tmpInfo = { y: 0, lift: 0, disturb: 0, rock: 0, spice: 0 };
-  for (let iter = 0; iter < 36; iter++) {
+  for (let iter = 0; iter < 64; iter++) {
     for (let i = 1; i < pts.length - 1; i++) {
       const p = pts[i];
       const prev = pts[i - 1];
       const next = pts[i + 1];
 
       // Tensão elástica suave para manter curvas orgânicas.
-      p.x = mix(p.x, (prev.x + next.x) * 0.5, 0.36);
-      p.z = mix(p.z, (prev.z + next.z) * 0.5, 0.36);
+      p.x = mix(p.x, (prev.x + next.x) * 0.5, 0.32);
+      p.z = mix(p.z, (prev.z + next.z) * 0.5, 0.32);
 
       // Repulsão de mesas rochosas e dunas no caminho.
       for (let oi = 0; oi < obstacles.length; oi++) {
@@ -145,17 +146,17 @@ function routeBetween(songA, songB, allSongs, mesas, sampleTerrainInfo) {
         }
       }
 
-      // Desvia das cristas íngremes descendo o gradiente de elevação da duna.
+      // Desvia das dunas e cristas descendo o gradiente de elevação para seguir os corredores baixos.
       const distEndA = Math.hypot(p.x - start.x, p.z - start.z);
       const distEndB = Math.hypot(p.x - end.x, p.z - end.z);
-      if (distEndA > 28 && distEndB > 28 && sampleTerrainInfo) {
+      if (distEndA > 24 && distEndB > 24 && sampleTerrainInfo) {
         const centerLift = sampleTerrainInfo(p.x, p.z, tmpInfo).lift;
-        if (centerLift > 5.0) {
-          const lx = sampleTerrainInfo(p.x + 8, p.z, tmpInfo).lift - sampleTerrainInfo(p.x - 8, p.z, tmpInfo).lift;
-          const lz = sampleTerrainInfo(p.x, p.z + 8, tmpInfo).lift - sampleTerrainInfo(p.x, p.z - 8, tmpInfo).lift;
+        if (centerLift > 1.8) {
+          const lx = sampleTerrainInfo(p.x + 10, p.z, tmpInfo).lift - sampleTerrainInfo(p.x - 10, p.z, tmpInfo).lift;
+          const lz = sampleTerrainInfo(p.x, p.z + 10, tmpInfo).lift - sampleTerrainInfo(p.x, p.z - 10, tmpInfo).lift;
           const gLen = Math.hypot(lx, lz);
-          if (gLen > 0.05) {
-            const steer = Math.min(4.5, (centerLift - 5.0) * 0.28);
+          if (gLen > 0.04) {
+            const steer = Math.min(6.5, (centerLift - 1.8) * 0.42);
             p.x -= (lx / gLen) * steer;
             p.z -= (lz / gLen) * steer;
           }
@@ -237,8 +238,8 @@ function buildTrailRibbonGeometry(pts, worldTerrainHeight) {
     const tx = pNext.x - pPrev.x;
     const tz = pNext.z - pPrev.z;
     const tLen = Math.hypot(tx, tz) || 1;
-    const nx = -tz / tLen;
-    const nz = tx / tLen;
+    const nx = tz / tLen;
+    const nz = -tx / tLen;
 
     const lx = pts[i].x - nx * halfW;
     const lz = pts[i].z - nz * halfW;

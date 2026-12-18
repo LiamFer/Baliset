@@ -274,6 +274,18 @@ const _thAcc = new THREE.Vector3();
 const _thM4 = new THREE.Matrix4();
 
 function evalOrnithopterPos(th, t, out) {
+  if (th.mode === 'escort') {
+    const h = th.harvester;
+    const alert = h.alertLevel || 0;
+    const spd = th.orbitSpeed * (1 + alert * 0.55);
+    const a = t * spd + th.seed;
+    const rx = mix(46, 32, alert);
+    const rz = mix(36, 26, alert);
+    const lx = Math.cos(a) * rx;
+    const lz = Math.sin(a) * rz + Math.sin(a * 2) * 8;
+    const alt = h.worldPos.y + 24 + alert * 10 + Math.sin(a * 2.0) * 3.5;
+    return out.set(h.worldPos.x + lx, alt, h.worldPos.z + lz);
+  }
   if (th.mode === 'patrol') {
     const a = t * th.orbitSpeed + th.seed;
     const s = th.song;
@@ -298,9 +310,24 @@ export function createOrnithopterFleet(scene, assets) {
   const ornithopterGroup = new THREE.Group();
   scene.add(ornithopterGroup);
 
-  function sync(songs) {
+  function sync(songs, harvesters = []) {
     while (ornithopterGroup.children.length) ornithopterGroup.remove(ornithopterGroup.children[0]);
     ornithopterFleet.length = 0;
+
+    // Escolta dinâmica sobre cada Spice Harvester ativa.
+    harvesters.forEach((h, idx) => {
+      const model = createOrnithopter(assets, 0.84 + (idx % 2) * 0.08);
+      ornithopterGroup.add(model.root);
+      ornithopterFleet.push({
+        mode: 'escort',
+        harvester: h,
+        song: null,
+        model,
+        seed: 1.4 + idx * 2.31,
+        orbitSpeed: 0.42 + (idx % 2) * 0.06,
+        flapFreq: 26.5 + (idx % 2) * 1.5,
+      });
+    });
 
     const masteredSongs = songs.filter((s) => s.mastered).slice(0, 4);
     masteredSongs.forEach((s, idx) => {
@@ -368,10 +395,11 @@ export function createOrnithopterFleet(scene, assets) {
       m.root.position.copy(_thP0);
       m.root.quaternion.setFromRotationMatrix(_thM4.makeBasis(_thR, _thU, _thF));
 
+      const alertBoost = th.mode === 'escort' ? th.harvester.alertLevel || 0 : 0;
       const glideSig = Math.sin(elapsed * 0.48 + th.seed * 1.9);
-      const glide = smoothstep(0.3, 0.68, glideSig);
+      const glide = smoothstep(0.3, 0.68, glideSig) * (1 - alertBoost);
       const flapAmp = 1 - glide;
-      const phaseF = elapsed * th.flapFreq + th.seed * 5;
+      const phaseF = elapsed * th.flapFreq * (1 + alertBoost * 0.25) + th.seed * 5;
       const phaseR = phaseF - 0.52;
       const dihedral = glide * 0.12;
       const flapF = Math.sin(phaseF) * 0.34 * flapAmp + dihedral;

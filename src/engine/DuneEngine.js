@@ -12,6 +12,7 @@ import {
 } from './constants.js';
 import { makeDuneField, pickBalancedMorphology, spiral } from './dunes.js';
 import { clamp, groundHeight, hash, rand, smoothstep } from './noise.js';
+import { createHarvesterAssets, createHarvesterSystem } from './harvesters.js';
 import { createOrnithopterAssets, createOrnithopterFleet } from './ornithopters.js';
 import {
   clearGroup,
@@ -123,6 +124,8 @@ export function createDuneEngine(container, callbacks = {}) {
   const outpostAssets = createOutpostAssets();
   const routeAssets = createRouteAssets();
   const routeSystem = createFremenRouteSystem(scene, routeAssets);
+  const harvesterAssets = createHarvesterAssets();
+  const harvesterSystem = createHarvesterSystem(scene, harvesterAssets, dustCloudTex);
   const sietchAssets = createSietchAssets();
   const sietchGroups = [];
   const wormAssets = createWormAssets();
@@ -305,8 +308,9 @@ void main(){
       }
       attachDormantEffects(s, group, false);
       rebuildWindSources(orderedSongs);
-      ornithopterFleet.sync(orderedSongs);
       routeSystem.sync(orderedSongs, terrain.getMesas(), terrain.sampleTerrainInfo, terrain.worldTerrainHeight);
+      harvesterSystem.sync(orderedSongs, routeSystem.getRoutes(), terrain.getMesas());
+      ornithopterFleet.sync(orderedSongs, harvesterSystem.getEscortTargets());
     } else {
       s.outpost = null;
       s.spiceMist = null;
@@ -403,8 +407,9 @@ void main(){
         }
       });
       rebuildWindSources(orderedSongs);
-      ornithopterFleet.sync(orderedSongs);
       routeSystem.sync(orderedSongs, terrain.getMesas(), terrain.sampleTerrainInfo, terrain.worldTerrainHeight);
+      harvesterSystem.sync(orderedSongs, routeSystem.getRoutes(), terrain.getMesas());
+      ornithopterFleet.sync(orderedSongs, harvesterSystem.getEscortTargets());
       if (!windInitialized) {
         windInitialized = true;
         for (let i = 0; i < WIND_COUNT; i++) spawnWindParticle(i, true);
@@ -805,6 +810,7 @@ void main(){
       }
     }
 
+    harvesterSystem.update(dt, elapsed, activeWorms, terrain.worldTerrainHeight, solarState.nightFactor);
     ornithopterFleet.update(elapsed, sunTargetSnapped, SHADOW_SPAN);
     renderer.render(scene, camera);
   }
@@ -837,6 +843,8 @@ void main(){
     clearGroup(roamingWorm.group, scene);
     ornithopterFleet.dispose();
     ornithopterAssets.dispose();
+    harvesterSystem.dispose();
+    harvesterAssets.dispose();
     wormAssets.dispose();
     routeSystem.dispose();
     routeAssets.dispose();

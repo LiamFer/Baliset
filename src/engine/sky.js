@@ -436,7 +436,7 @@ export function makeSoftDustMaterial(dustCloudTex, colorHex, sizePx, opacityVal)
       uColor: { value: new THREE.Color(colorHex) },
       uSize: { value: sizePx },
       uOpacity: { value: opacityVal },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio, 1.8) },
+      uPixelRatio: { value: Math.min(typeof window !== 'undefined' ? window.devicePixelRatio : 1, 1.8) },
     },
     vertexShader: `
 uniform float uSize;
