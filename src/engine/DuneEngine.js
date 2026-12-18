@@ -321,8 +321,10 @@ void main(){
 
   function syncSongs(reactSongs, changedSongId = null) {
     const incomingIds = new Set(reactSongs.map((s) => s.id));
+    const removedBounds = [];
     for (const [id, es] of engineSongs.entries()) {
       if (!incomingIds.has(id)) {
+        if (es.bounds) removedBounds.push(es.bounds);
         if (es.group) clearGroup(es.group, scene);
         engineSongs.delete(id);
       }
@@ -422,6 +424,24 @@ void main(){
           buildSongEntity(es, true);
         }
       });
+      if (removedBounds.length > 0) {
+        const union = removedBounds.reduce(
+          (acc, b) => ({
+            minX: Math.min(acc.minX, b.minX),
+            maxX: Math.max(acc.maxX, b.maxX),
+            minZ: Math.min(acc.minZ, b.minZ),
+            maxZ: Math.max(acc.maxZ, b.maxZ),
+          }),
+          { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity }
+        );
+        const mesasChanged = terrain.rebuildFieldIndex(orderedSongs);
+        terrain.refreshGround(orderedSongs, { bounds: union }, null);
+        if (mesasChanged) syncSietches();
+        rebuildWindSources(orderedSongs);
+        routeSystem.sync(orderedSongs, terrain.getMesas(), terrain.sampleTerrainInfo, terrain.worldTerrainHeight);
+        harvesterSystem.sync(orderedSongs, routeSystem.getRoutes(), terrain.getMesas());
+        ornithopterFleet.sync(orderedSongs, harvesterSystem.getEscortTargets());
+      }
     }
   }
 
@@ -781,7 +801,7 @@ void main(){
       if (labelEl) {
         projected.set(s.x, s.H * 0.92 + 3.5, s.z).project(camera);
         const visible = projected.z > -1 && projected.z < 1 && Math.abs(projected.x) < 1.18 && Math.abs(projected.y) < 1.15;
-        labelEl.style.display = visible ? 'block' : 'none';
+        labelEl.style.display = visible ? 'inline-flex' : 'none';
         if (visible) {
           labelEl.style.left = (projected.x + 1) * 0.5 * w + 'px';
           labelEl.style.top = (1 - projected.y) * 0.5 * h + 'px';

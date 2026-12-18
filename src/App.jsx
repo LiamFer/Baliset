@@ -5,6 +5,7 @@ import { MapLabels } from './components/MapLabels.jsx';
 import { SearchDock } from './components/SearchDock.jsx';
 import { SolarControl } from './components/SolarControl.jsx';
 import { SongPanel } from './components/SongPanel.jsx';
+import { TerritoryIndex } from './components/TerritoryIndex.jsx';
 import { Toast } from './components/Toast.jsx';
 import { createDuneEngine } from './engine/DuneEngine.js';
 import { DEFAULT_SOLAR_HOUR } from './engine/solar.js';
@@ -27,6 +28,8 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [solarHour, setSolarHour] = useState(DEFAULT_SOLAR_HOUR);
   const [solarAuto, setSolarAuto] = useState(false);
+  const [indexOpen, setIndexOpen] = useState(false);
+  const [immersed, setImmersed] = useState(false);
   const [toast, setToast] = useState({ message: '', visible: false });
 
   const player = useMemo(() => createPlayerAdapter(engineRef), []);
@@ -46,6 +49,7 @@ export default function App() {
     setPlaying(false);
     setMarkIn(null);
     setMarkOut(null);
+    setImmersed(false);
     if (engineRef.current) {
       engineRef.current.selectSong(songId, true);
       engineRef.current.setPlayback({ playing: false, currentPassageIndex: -1, time: 0 });
@@ -110,21 +114,35 @@ export default function App() {
     }
   }, [solarHour, solarAuto]);
 
-  // Atalho ESC para fechar painel ou voltar à visão geral.
+  // Atalhos globais: ESC (fechar/visão geral), H (modo imersão), Tab (índice cartográfico).
   useEffect(() => {
     const onKeyDown = (e) => {
+      const tag = document.activeElement?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (selectedId) {
+        if (immersed) {
+          setImmersed(false);
+        } else if (selectedId) {
           handleClosePanel();
+        } else if (indexOpen) {
+          setIndexOpen(false);
         } else if (engineRef.current) {
           engineRef.current.focusOverview(true);
         }
+      } else if (!typing && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault();
+        setImmersed((v) => !v);
+      } else if (!typing && e.key === 'Tab') {
+        e.preventDefault();
+        setImmersed(false);
+        setIndexOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedId, handleClosePanel]);
+  }, [selectedId, indexOpen, immersed, handleClosePanel]);
 
   const registerLabel = useCallback((songId, el) => {
     if (engineRef.current) {
@@ -134,14 +152,40 @@ export default function App() {
 
   const selectedSong = useMemo(() => songs.find((s) => s.id === selectedId) || null, [songs, selectedId]);
 
-  const handleAddSong = (title) => {
-    const newSong = createSongRecord(title, songs);
+  const handleAddSong = (input) => {
+    const newSong = createSongRecord(input, songs);
     const nextSongs = [...songs, newSong];
     setSongs(nextSongs);
     if (engineRef.current) {
       engineRef.current.syncSongs(nextSongs, newSong.id);
     }
     handleSelectSong(newSong.id);
+  };
+
+  const handleUpdateSong = (songId, patch) => {
+    const nextSongs = songs.map((s) => (s.id === songId ? { ...s, ...patch } : s));
+    setSongs(nextSongs);
+    if (engineRef.current) {
+      engineRef.current.syncSongs(nextSongs, songId);
+    }
+    showToast('Dados do território atualizados.');
+  };
+
+  const handleDeleteSong = (songId) => {
+    const nextSongs = songs.filter((s) => s.id !== songId);
+    setSongs(nextSongs);
+    if (selectedId === songId) {
+      setSelectedId(null);
+      setCurrentPassageIndex(-1);
+      setPlaying(false);
+    }
+    if (engineRef.current) {
+      engineRef.current.selectSong(null, false);
+      engineRef.current.setPlayback({ playing: false, currentPassageIndex: -1 });
+      engineRef.current.syncSongs(nextSongs);
+      engineRef.current.focusOverview(true);
+    }
+    showToast('Território removido da cartografia.');
   };
 
   const handleSeek = (nextTime) => {
@@ -169,6 +213,37 @@ export default function App() {
     }
     showToast('Trecho adicionado ao território.');
     return true;
+  };
+
+  const handleRenamePassage = (index, nextName) => {
+    if (!selectedSong) return;
+    const nextSongs = songs.map((s) =>
+      s.id === selectedSong.id
+        ? { ...s, passages: s.passages.map((p, idx) => (idx === index ? { ...p, n: nextName } : p)) }
+        : s
+    );
+    setSongs(nextSongs);
+    if (engineRef.current) {
+      engineRef.current.syncSongs(nextSongs, selectedSong.id);
+    }
+  };
+
+  const handleDeletePassage = (index) => {
+    if (!selectedSong) return;
+    const nextSongs = songs.map((s) =>
+      s.id === selectedSong.id ? { ...s, passages: s.passages.filter((_, idx) => idx !== index) } : s
+    );
+    if (currentPassageIndex === index) {
+      setCurrentPassageIndex(-1);
+      setPlaying(false);
+    } else if (currentPassageIndex > index) {
+      setCurrentPassageIndex((i) => i - 1);
+    }
+    setSongs(nextSongs);
+    if (engineRef.current) {
+      engineRef.current.syncSongs(nextSongs, selectedSong.id);
+    }
+    showToast('Trecho removido.');
   };
 
   const handleSelectPassage = (index) => {
@@ -211,34 +286,65 @@ export default function App() {
   return (
     <div ref={containerRef} style={{ position: 'fixed', inset: 0 }}>
       <LoadingScreen hidden={loaded} />
-      <Hud songCount={songs.length} />
+      <Hud
+        songCount={songs.length}
+        indexOpen={indexOpen}
+        immersed={immersed}
+        onToggleIndex={() => setIndexOpen((v) => !v)}
+        onToggleImmerse={() => setImmersed((v) => !v)}
+      />
       <SolarControl
         hour={solarHour}
         auto={solarAuto}
+        immersed={immersed}
         onChangeHour={handleSolarHourChange}
         onToggleAuto={() => setSolarAuto((a) => !a)}
       />
-      <MapLabels songs={songs} registerLabel={registerLabel} />
-      <SearchDock onAddSong={handleAddSong} />
-      <SongPanel
-        song={selectedSong}
-        time={time}
-        playing={playing}
-        speed={speed}
-        currentPassageIndex={currentPassageIndex}
-        markIn={markIn}
-        markOut={markOut}
-        onClose={handleClosePanel}
-        onTogglePlay={() => setPlaying((p) => !p)}
-        onChangeSpeed={setSpeed}
-        onSeek={handleSeek}
-        onMarkIn={() => setMarkIn(time)}
-        onMarkOut={() => setMarkOut(time)}
-        onSavePassage={handleSavePassage}
-        onSelectPassage={handleSelectPassage}
-        onPractice={handlePractice}
-        onForget={handleForget}
+      <TerritoryIndex
+        songs={songs}
+        selectedId={selectedId}
+        open={!immersed && indexOpen}
+        onSelectSong={handleSelectSong}
+        onClose={() => setIndexOpen(false)}
       />
+      <MapLabels
+        songs={songs}
+        selectedId={selectedId}
+        immersed={immersed}
+        registerLabel={registerLabel}
+        onSelectSong={handleSelectSong}
+      />
+      <SearchDock
+        songs={songs}
+        immersed={immersed}
+        onAddSong={handleAddSong}
+        onSelectSong={handleSelectSong}
+      />
+      {!immersed && (
+        <SongPanel
+          song={selectedSong}
+          time={time}
+          playing={playing}
+          speed={speed}
+          currentPassageIndex={currentPassageIndex}
+          markIn={markIn}
+          markOut={markOut}
+          onClose={handleClosePanel}
+          onTogglePlay={() => setPlaying((p) => !p)}
+          onChangeSpeed={setSpeed}
+          onSeek={handleSeek}
+          onMarkIn={() => setMarkIn(time)}
+          onMarkOut={() => setMarkOut(time)}
+          onSavePassage={handleSavePassage}
+          onSelectPassage={handleSelectPassage}
+          onRenamePassage={handleRenamePassage}
+          onDeletePassage={handleDeletePassage}
+          onUpdateSong={handleUpdateSong}
+          onDeleteSong={handleDeleteSong}
+          onPractice={handlePractice}
+          onForget={handleForget}
+        />
+      )}
       <Toast message={toast.message} visible={toast.visible} />
     </div>
   );

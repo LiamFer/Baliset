@@ -1,8 +1,11 @@
+export const TUNINGS = ['E Standard', 'Eb Standard', 'Drop D', 'D Standard', 'Drop C#', 'C Standard'];
+
 export const INITIAL_SONGS = [
   {
     id: 'song-1',
     title: 'Master of Puppets',
     artist: 'Metallica',
+    tuning: 'E Standard',
     minutes: 220,
     ago: 1,
     dur: 515,
@@ -18,6 +21,7 @@ export const INITIAL_SONGS = [
     id: 'song-2',
     title: 'Enter Sandman',
     artist: 'Metallica',
+    tuning: 'E Standard',
     minutes: 90,
     ago: 4,
     dur: 331,
@@ -32,6 +36,7 @@ export const INITIAL_SONGS = [
     id: 'song-3',
     title: 'Wish You Were Here',
     artist: 'Pink Floyd',
+    tuning: 'E Standard',
     minutes: 140,
     ago: 2,
     dur: 334,
@@ -47,6 +52,7 @@ export const INITIAL_SONGS = [
     id: 'song-4',
     title: 'Seven Nation Army',
     artist: 'The White Stripes',
+    tuning: 'Open A',
     minutes: 30,
     ago: 26,
     dur: 232,
@@ -58,6 +64,7 @@ export const INITIAL_SONGS = [
     id: 'song-5',
     title: 'Sweet Child O’ Mine',
     artist: 'Guns N’ Roses',
+    tuning: 'Eb Standard',
     minutes: 10,
     ago: 0,
     dur: 356,

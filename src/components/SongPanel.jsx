@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { TUNINGS } from '../data/initialSongs.js';
 import { DUNE_LABELS } from '../engine/constants.js';
 import { clamp } from '../engine/noise.js';
 
@@ -20,10 +21,33 @@ export function SongPanel({
   onMarkOut,
   onSavePassage,
   onSelectPassage,
+  onRenamePassage,
+  onDeletePassage,
+  onUpdateSong,
+  onDeleteSong,
   onPractice,
   onForget,
 }) {
   const [passageName, setPassageName] = useState('');
+  const [editingSong, setEditingSong] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftArtist, setDraftArtist] = useState('');
+  const [draftTuning, setDraftTuning] = useState('E Standard');
+  const [editingPassageIdx, setEditingPassageIdx] = useState(-1);
+  const [draftPassageName, setDraftPassageName] = useState('');
+  const scrubbingRef = useRef(false);
+
+  useEffect(() => {
+    setEditingSong(false);
+    setConfirmDelete(false);
+    setEditingPassageIdx(-1);
+    if (song) {
+      setDraftTitle(song.title);
+      setDraftArtist(song.artist);
+      setDraftTuning(song.tuning || 'E Standard');
+    }
+  }, [song?.id]);
 
   if (!song) return null;
 
@@ -51,15 +75,33 @@ export function SongPanel({
     };
   }
 
-  const handleTimelineClick = (e) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const nextTime = clamp((e.clientX - rect.left) / rect.width, 0, 1) * song.dur;
+  const seekFromPointer = (el, clientX) => {
+    const rect = el.getBoundingClientRect();
+    const nextTime = clamp((clientX - rect.left) / rect.width, 0, 1) * song.dur;
     onSeek(nextTime);
   };
 
   const handleSave = () => {
     const saved = onSavePassage(passageName.trim());
     if (saved) setPassageName('');
+  };
+
+  const handleSaveSongEdit = () => {
+    const cleanTitle = draftTitle.trim();
+    if (!cleanTitle) return;
+    onUpdateSong(song.id, {
+      title: cleanTitle,
+      artist: draftArtist.trim() || 'Artista não identificado',
+      tuning: draftTuning,
+    });
+    setEditingSong(false);
+  };
+
+  const handleCycleTuning = () => {
+    const current = song.tuning || 'E Standard';
+    const idx = TUNINGS.indexOf(current);
+    const next = TUNINGS[(idx + 1) % TUNINGS.length];
+    onUpdateSong(song.id, { tuning: next });
   };
 
   return (
@@ -70,22 +112,136 @@ export function SongPanel({
           <h2>{song.title}</h2>
           <div className="sub">{song.artist}</div>
         </div>
-        <button id="close" type="button" aria-label="Fechar" onClick={onClose}>
-          ×
-        </button>
+        <div className="panelHeadActions">
+          <button
+            type="button"
+            className="iconBtn"
+            title="Editar título, artista e afinação"
+            onClick={() => {
+              setConfirmDelete(false);
+              setDraftTitle(song.title);
+              setDraftArtist(song.artist);
+              setDraftTuning(song.tuning || 'E Standard');
+              setEditingSong((e) => !e);
+            }}
+          >
+            ✎
+          </button>
+          <button
+            type="button"
+            className="iconBtn danger"
+            title="Remover território do mapa"
+            onClick={() => {
+              setEditingSong(false);
+              setConfirmDelete((c) => !c);
+            }}
+          >
+            🗑
+          </button>
+          <button id="close" className="iconBtn" type="button" aria-label="Fechar" onClick={onClose}>
+            ×
+          </button>
+        </div>
       </div>
 
+      {editingSong && (
+        <div className="editSongBox">
+          <input
+            className="metaInput"
+            value={draftTitle}
+            onChange={(e) => setDraftTitle(e.target.value)}
+            placeholder="Título da música"
+          />
+          <div className="editSongRow">
+            <input
+              className="metaInput"
+              value={draftArtist}
+              onChange={(e) => setDraftArtist(e.target.value)}
+              placeholder="Artista"
+            />
+            <select
+              className="metaSelect"
+              value={draftTuning}
+              onChange={(e) => setDraftTuning(e.target.value)}
+              aria-label="Afinação"
+            >
+              {TUNINGS.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="editSongRow">
+            <button type="button" className="action primary" onClick={handleSaveSongEdit}>
+              Salvar dados
+            </button>
+            <button type="button" className="action" onClick={() => setEditingSong(false)}>
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {confirmDelete && (
+        <div className="deleteConfirmBar">
+          <span>Remover território do mapa?</span>
+          <div className="editSongRow">
+            <button type="button" className="action primary" onClick={() => onDeleteSong(song.id)}>
+              Remover
+            </button>
+            <button type="button" className="action" onClick={() => setConfirmDelete(false)}>
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="panelTags">
-        <span className="tag">{Math.round(song.minutes)} min de prática</span>
-        <span className="tag">{song.ago ? `há ${song.ago} dias` : 'hoje'}</span>
+        <span className="tag">{Math.round(song.minutes)} min</span>
+        <span className="tag">{song.ago ? `há ${song.ago}d` : 'hoje'}</span>
         <span className="tag">{status}</span>
+        <button type="button" className="tag clickable" onClick={handleCycleTuning} title="Clique para alternar afinação">
+          {song.tuning || 'E Standard'}
+        </button>
         <span className="tag">{DUNE_LABELS[song.morphology] || 'FORMAÇÃO EÓLICA'}</span>
       </div>
 
       <div className="sectionLabel">
         Linha do tempo <small>{fmt(song.dur)}</small>
       </div>
-      <div id="timeline" onClick={handleTimelineClick}>
+      <div
+        id="timeline"
+        onPointerDown={(e) => {
+          scrubbingRef.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          seekFromPointer(e.currentTarget, e.clientX);
+        }}
+        onPointerMove={(e) => {
+          if (scrubbingRef.current) seekFromPointer(e.currentTarget, e.clientX);
+        }}
+        onPointerUp={() => {
+          scrubbingRef.current = false;
+        }}
+        onPointerCancel={() => {
+          scrubbingRef.current = false;
+        }}
+      >
+        {song.passages.map((p, i) => (
+          <div
+            key={`${p.n}-${i}`}
+            className={`timelineBlock ${currentPassageIndex === i ? 'active' : ''}`}
+            style={{
+              left: `${(p.a / song.dur) * 100}%`,
+              width: `${Math.max(1.2, ((p.b - p.a) / song.dur) * 100)}%`,
+            }}
+            title={`${p.n} (${fmt(p.a)} – ${fmt(p.b)})`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onSelectPassage(i);
+            }}
+          />
+        ))}
         <div id="range" style={rangeStyle} />
         <div id="playhead" style={{ left: `${(time / song.dur) * 100}%` }} />
       </div>
@@ -111,7 +267,7 @@ export function SongPanel({
       </div>
 
       <div className="sectionLabel">
-        Definir trecho <small>marque início e fim na linha do tempo</small>
+        Definir trecho <small>arraste ou marque na timeline</small>
       </div>
       <div className="panelActions markRow">
         <button className="action" id="markIn" type="button" onClick={onMarkIn}>
@@ -128,6 +284,9 @@ export function SongPanel({
           maxLength={36}
           value={passageName}
           onChange={(e) => setPassageName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleSave();
+          }}
         />
         <button className="action primary" id="savePassage" type="button" onClick={handleSave}>
           Salvar trecho
@@ -143,12 +302,62 @@ export function SongPanel({
             <div
               key={`${p.n}-${i}`}
               className={`passage ${currentPassageIndex === i ? 'on' : ''}`}
-              onClick={() => onSelectPassage(i)}
+              onClick={() => {
+                if (editingPassageIdx !== i) onSelectPassage(i);
+              }}
             >
-              <span className="passageName">{p.n}</span>
-              <span className="passageTime">
-                {fmt(p.a)} – {fmt(p.b)}
-              </span>
+              <div className="passageMain">
+                {editingPassageIdx === i ? (
+                  <input
+                    className="metaInput"
+                    autoFocus
+                    value={draftPassageName}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setDraftPassageName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        onRenamePassage(i, draftPassageName.trim() || p.n);
+                        setEditingPassageIdx(-1);
+                      } else if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setEditingPassageIdx(-1);
+                      }
+                    }}
+                    onBlur={() => {
+                      onRenamePassage(i, draftPassageName.trim() || p.n);
+                      setEditingPassageIdx(-1);
+                    }}
+                  />
+                ) : (
+                  <>
+                    <span className="passageName">{p.n}</span>
+                    <span className="passageTime">
+                      {fmt(p.a)} – {fmt(p.b)}
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="passageTools" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="miniAction"
+                  title="Renomear trecho"
+                  onClick={() => {
+                    setEditingPassageIdx(i);
+                    setDraftPassageName(p.n);
+                  }}
+                >
+                  ✎
+                </button>
+                <button
+                  type="button"
+                  className="miniAction"
+                  title="Excluir trecho"
+                  onClick={() => onDeletePassage(i)}
+                >
+                  ×
+                </button>
+              </div>
             </div>
           ))
         ) : (
