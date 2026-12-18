@@ -1,0 +1,13 @@
+# Dependencies & build
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+
+# Local reference / prototype files
+HANDOFF.md
+project.html
