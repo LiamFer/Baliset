@@ -22,6 +22,7 @@ import {
   createThumperMarker,
 } from './outposts.js';
 import { createDesertMaterial, createDustCloudTexture, createSkyDome, makeSoftDustMaterial } from './sky.js';
+import { createFremenRouteSystem, createRouteAssets } from './routes.js';
 import { createSietchAssets, createSietchForMesa } from './sietches.js';
 import { createSolarState, DEFAULT_SOLAR_HOUR, evaluateSolarState } from './solar.js';
 import { createTerrainSystem } from './terrain.js';
@@ -120,6 +121,8 @@ export function createDuneEngine(container, callbacks = {}) {
 
   // Sistemas vivos: Thumpers, Fremen, Sietches, Shai-Hulud, Ornithopters e Plumas de Vento
   const outpostAssets = createOutpostAssets();
+  const routeAssets = createRouteAssets();
+  const routeSystem = createFremenRouteSystem(scene, routeAssets);
   const sietchAssets = createSietchAssets();
   const sietchGroups = [];
   const wormAssets = createWormAssets();
@@ -303,6 +306,7 @@ void main(){
       attachDormantEffects(s, group, false);
       rebuildWindSources(orderedSongs);
       ornithopterFleet.sync(orderedSongs);
+      routeSystem.sync(orderedSongs, terrain.getMesas(), terrain.sampleTerrainInfo, terrain.worldTerrainHeight);
     } else {
       s.outpost = null;
       s.spiceMist = null;
@@ -400,6 +404,7 @@ void main(){
       });
       rebuildWindSources(orderedSongs);
       ornithopterFleet.sync(orderedSongs);
+      routeSystem.sync(orderedSongs, terrain.getMesas(), terrain.sampleTerrainInfo, terrain.worldTerrainHeight);
       if (!windInitialized) {
         windInitialized = true;
         for (let i = 0; i < WIND_COUNT; i++) spawnWindParticle(i, true);
@@ -512,6 +517,7 @@ void main(){
     desert.desertUniforms.uNoonFactor.value = solarState.noonFactor;
 
     sietchAssets.amberSlitMat.emissiveIntensity = 0.85 + solarState.nightFactor * 1.45;
+    routeSystem.updateNightFactor(solarState.nightFactor);
   }
 
   function setSolarCycle({ hour, auto } = {}) {
@@ -832,6 +838,8 @@ void main(){
     ornithopterFleet.dispose();
     ornithopterAssets.dispose();
     wormAssets.dispose();
+    routeSystem.dispose();
+    routeAssets.dispose();
     sietchAssets.dispose();
     outpostAssets.dispose();
     terrain.dispose();
