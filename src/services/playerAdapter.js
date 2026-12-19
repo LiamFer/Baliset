@@ -2,9 +2,9 @@
 // futuramente receberá a YouTube IFrame Player API mantendo a mesma interface.
 export function createPlayerAdapter(engineRef) {
   return {
-    sync({ playing, speed, currentPassageIndex, time }) {
+    sync({ playing, speed, currentPassageIndex, time, bpm, metronomeActive }) {
       if (!engineRef.current) return;
-      engineRef.current.setPlayback({ playing, speed, currentPassageIndex, time });
+      engineRef.current.setPlayback({ playing, speed, currentPassageIndex, time, bpm, metronomeActive });
     },
     seek(time) {
       if (!engineRef.current) return;

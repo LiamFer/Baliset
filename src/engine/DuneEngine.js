@@ -223,6 +223,8 @@ void main(){
   let playTime = 0;
   let playing = false;
   let speed = 1;
+  let bpm = 120;
+  let metronomeActive = false;
   let fly = null;
 
   // Estado cinemático da abertura em close no Thumper (ARRIVING AT ARRAKIS)
@@ -673,6 +675,8 @@ void main(){
     if (state.speed !== undefined) speed = state.speed;
     if (state.currentPassageIndex !== undefined) currentPassageIndex = state.currentPassageIndex;
     if (state.time !== undefined) playTime = state.time;
+    if (state.bpm !== undefined) bpm = state.bpm;
+    if (state.metronomeActive !== undefined) metronomeActive = state.metronomeActive;
   }
 
   function setLabelElement(id, el) {
@@ -879,7 +883,10 @@ void main(){
       playTime += dt * speed;
       const activePass = currentPassageIndex >= 0 ? selectedSong.passages[currentPassageIndex] : null;
       if (activePass) {
-        if (playTime >= activePass.b) playTime = activePass.a;
+        if (playTime >= activePass.b) {
+          playTime = activePass.a;
+          if (callbacks.onLoopWrap) callbacks.onLoopWrap(selectedSong.id);
+        }
       } else if (playTime >= selectedSong.dur) {
         playTime = 0;
       }
@@ -968,7 +975,9 @@ void main(){
 
       s.marks.forEach((m, i) => {
         const isIntroHero = introActive && introMark === m;
-        const active = selectedId === s.id && currentPassageIndex === i;
+        const active =
+          selectedId === s.id &&
+          (currentPassageIndex === i || (currentPassageIndex === -1 && metronomeActive && i === 0));
         m.gemMat.emissive.setHex(active || isIntroHero ? 0xF2A81D : 0x591616);
         m.gemMat.emissiveIntensity = isIntroHero ? 1.35 : active ? 1.8 : 0.35 + solarState.nightFactor * 0.55;
 
@@ -1005,13 +1014,15 @@ void main(){
           } else {
             m.ringMat.uniforms.uOpacity.value = 0;
           }
-        } else if (active && playing) {
-          const beat = (elapsed * 1.45) % 1;
+        } else if (active && (playing || metronomeActive)) {
+          const beatFreq = (clamp(bpm || 120, 40, 240) / 60) * speed;
+          const beat = (elapsed * beatFreq) % 1;
           const lift = beat < 0.78 ? beat / 0.78 : Math.pow(1 - (beat - 0.78) / 0.22, 2.2);
           m.hammer.position.y = m.hammerBaseY + lift * 0.52;
           const shock = (beat + 0.03) % 1;
-          if (shock < 0.05 && m.lastBeatShock !== Math.floor(elapsed * 1.45)) {
-            m.lastBeatShock = Math.floor(elapsed * 1.45);
+          const beatStep = Math.floor(elapsed * beatFreq);
+          if (shock < 0.08 && m.lastBeatShock !== beatStep) {
+            m.lastBeatShock = beatStep;
             m.triggerImpact();
           }
           m.ringMat.uniforms.uProgress.value = shock;
