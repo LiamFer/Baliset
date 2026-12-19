@@ -59,6 +59,27 @@ float skyFbm(vec2 p){
  for(int i=0;i<4;i++){v+=a*skyNoise(p);p=p*2.03+vec2(17.1,31.7);a*=0.5;}
  return v;
 }
+float skyNoise3(vec3 p){
+ vec3 i=floor(p),f=fract(p);vec3 u=f*f*(3.0-2.0*f);
+ float n000=skyHash3(i);
+ float n100=skyHash3(i+vec3(1.0,0.0,0.0));
+ float n010=skyHash3(i+vec3(0.0,1.0,0.0));
+ float n110=skyHash3(i+vec3(1.0,1.0,0.0));
+ float n001=skyHash3(i+vec3(0.0,0.0,1.0));
+ float n101=skyHash3(i+vec3(1.0,0.0,1.0));
+ float n011=skyHash3(i+vec3(0.0,1.0,1.0));
+ float n111=skyHash3(i+vec3(1.0,1.0,1.0));
+ return mix(
+  mix(mix(n000,n100,u.x),mix(n010,n110,u.x),u.y),
+  mix(mix(n001,n101,u.x),mix(n011,n111,u.x),u.y),
+  u.z
+ );
+}
+float skyFbm3(vec3 p){
+ float v=0.0,a=0.5;
+ for(int i=0;i<3;i++){v+=a*skyNoise3(p);p=p*2.03+vec3(17.1,31.7,11.3);a*=0.5;}
+ return v;
+}
 
 vec3 renderMoon(vec3 dir, vec3 moonDir, vec3 sunDir, float radius, vec3 tint, float isSecond, float moonVis){
  vec3 upRef=abs(moonDir.y)<0.95?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0);
@@ -105,12 +126,13 @@ void main(){
  vec3 gRust=pow(uColRust,vec3(2.2));
  vec3 gWine=pow(uColWine,vec3(2.2));
 
- // Céu diurno (alvorada/crepúsculo -> sol alto sem estourar contraste).
- vec3 zenithDay=mix(gWine*0.56,mix(gWine,gRust,0.22)*0.54,uNoonFactor);
- vec3 midDay=mix(mix(gWine,gRust,0.52),mix(gWine,gRust,0.68),uNoonFactor);
- vec3 lowDay=mix(mix(gRust,gHot,0.45+0.42*sunAlign),mix(gRust,gHot,0.32+0.34*sunAlign),uNoonFactor);
- vec3 dayCol=mix(lowDay,midDay,smoothstep(0.03,0.34,up));
- dayCol=mix(dayCol,zenithDay,smoothstep(0.24,0.88,up));
+ // Céu diurno (alvorada/crepúsculo com gradiente profundo até o zênite vinho -> sol alto equilibrado).
+ float duskWeight=1.0-uNoonFactor;
+ vec3 zenithDay=mix(gWine*0.36,mix(gWine,gRust,0.22)*0.54,uNoonFactor);
+ vec3 midDay=mix(mix(gWine*0.72,gRust,0.48),mix(gWine,gRust,0.68),uNoonFactor);
+ vec3 lowDay=mix(mix(gRust,gHot,0.48+0.42*sunAlign),mix(gRust,gHot,0.32+0.34*sunAlign),uNoonFactor);
+ vec3 dayCol=mix(lowDay,midDay,smoothstep(0.02,0.24,up));
+ dayCol=mix(dayCol,zenithDay,smoothstep(mix(0.24,0.14,duskWeight),mix(0.88,0.56,duskWeight),up));
 
  // Céu noturno: vinho-obsidiana profundo com poeira ferrugem no horizonte (nunca breu absoluto).
  vec3 zenithNight=gWine*0.16;
@@ -123,44 +145,52 @@ void main(){
 
  // Espalhamento direcional (Mie) quente ao redor do Sol (inclusive brilho crepuscular residual).
  float sunGlowMask=smoothstep(-0.14,0.06,sDir.y);
- float mieBroad=pow(max(0.0,mu),3.0)*(1.0-smoothstep(0.22,0.88,up))*sunGlowMask;
- float mieInner=pow(max(0.0,mu),12.0)*(1.0-smoothstep(0.45,0.95,up))*sunGlowMask;
- col=mix(col,gOrange,mieBroad*(0.55*uDayFactor+0.28*(1.0-uDayFactor)));
- col+=gGold*mieInner*0.38*uDayFactor;
+ float mieBroad=pow(max(0.0,mu),3.2)*(1.0-smoothstep(0.18,0.78,up))*sunGlowMask;
+ float mieInner=pow(max(0.0,mu),14.0)*(1.0-smoothstep(0.42,0.92,up))*sunGlowMask;
+ col=mix(col,mix(gHot,gOrange,0.55),mieBroad*(0.52*uDayFactor+0.28*(1.0-uDayFactor)));
+ col+=gGold*mieInner*0.48*uDayFactor;
 
- // Estrelas sutis de Arrakis no zênite noturno (filtradas pela poeira do horizonte).
- if(uNightFactor>0.02){
+ // Estrelas sutis de Arrakis no topo do crepúsculo e à noite.
+ float starTwilight=max(uNightFactor,smoothstep(0.30,0.02,sDir.y)*0.32);
+ if(starTwilight>0.02){
   vec3 starCell=floor(dir*190.0);
   float starRnd=skyHash3(starCell);
   if(starRnd>0.991){
    vec3 cellCenter=normalize(starCell+0.5);
    float starDist=length(dir-cellCenter)*190.0;
    float twinkle=0.72+0.28*sin(uTime*1.6+starRnd*120.0);
-   float starMask=smoothstep(0.08,0.36,up)*uNightFactor*(1.0-smoothstep(0.10,0.42,starDist));
+   float starMask=smoothstep(0.14,0.38,up)*starTwilight*(1.0-smoothstep(0.10,0.42,starDist));
    col+=mix(vec3(1.0,0.88,0.68),gGold*1.2,0.28)*starMask*twinkle*0.65;
   }
  }
 
- // Camadas estratificadas de poeira suspensa no ar de Arrakis.
- float az=atan(dir.z,dir.x);
- vec2 dustUv=vec2(az*2.2+uTime*0.0025,up*15.0);
- float dustBands=skyFbm(dustUv*vec2(1.0,0.45)+vec2(skyFbm(dustUv*0.6),0.0));
- float dustMask=smoothstep(0.015,0.12,up)*(1.0-smoothstep(0.18,0.48,up));
- vec3 dayDust=mix(gWine*0.85,gOrange*1.15,pow(sunAlign,2.4));
- vec3 nightDust=mix(gWine*0.45,gRust*0.65,0.4);
+ // Faixas estratificadas de poeira e nuvens coriolis sem costura 360° (sem atan).
+ vec2 dirH=normalize(vec2(dir.x,dir.z)+vec2(1e-5));
+ vec3 dustCoord=vec3(dirH.x*2.4+uTime*0.004,up*15.5,dirH.y*2.4-uTime*0.002);
+ float dustWarp=skyFbm3(dustCoord*vec3(0.75,0.6,0.75));
+ float dustBands=skyFbm3(dustCoord+vec3(dustWarp*0.85,0.0,dustWarp*0.65));
+ float dustFine=skyFbm3(dustCoord*vec3(2.1,2.2,2.1)+vec3(dustWarp*1.1,0.0,-dustWarp*0.8));
+ float dustMask=smoothstep(0.025,0.11,up)*(1.0-smoothstep(0.24,0.54,up));
+ float cloudShape=smoothstep(0.42,0.78,dustBands*0.72+dustFine*0.38);
+ float litEdge=smoothstep(0.36,0.58,dustBands)*pow(sunAlign,2.6);
+ vec3 dayCloudBody=mix(gWine*0.52,gRust*0.78,0.45+0.45*sunAlign);
+ vec3 dayCloudRim=mix(gOrange*1.25,gGold*1.65,pow(sunAlign,4.0));
+ vec3 dayDust=mix(dayCloudBody,dayCloudRim,litEdge*0.78);
+ vec3 nightDust=mix(gWine*0.42,gRust*0.62,0.4);
  vec3 dustTint=mix(nightDust,dayDust,uDayFactor);
- col=mix(col,dustTint,smoothstep(0.42,0.82,dustBands)*dustMask*0.28);
+ col=mix(col,dustTint,cloudShape*dustMask*mix(0.36,0.54,duskWeight));
 
- // Disco solar acima do horizonte.
+ // Disco solar dourado + coroa e halo atmosférico de poeira no deserto.
  float horizonClip=smoothstep(-0.015,0.015,dir.y);
  float sunAbove=smoothstep(-0.08,0.04,sDir.y);
- float sunRadius=0.028;
+ float sunRadius=0.035;
  float limb=clamp(1.0-ang/sunRadius,0.0,1.0);
  float disc=(1.0-smoothstep(sunRadius*0.90,sunRadius*1.03,ang))*horizonClip*sunAbove;
- float corona=(exp(-ang*26.0)*0.95+exp(-ang*7.5)*0.36)*sunAbove;
- float halo=pow(max(0.0,mu),32.0)*0.40*sunAbove;
- vec3 sunCore=mix(gGold*1.75,vec3(2.2,1.55,0.68),pow(limb,0.55));
- col+=(gGold*corona*0.72+gOrange*halo*0.65)*horizonClip;
+ float corona=(exp(-ang*22.0)*1.15+exp(-ang*6.8)*0.44)*sunAbove;
+ float dustHaloRing=exp(-pow((ang-0.115)/0.028,2.0))*0.13*sunAbove*duskWeight;
+ float halo=pow(max(0.0,mu),28.0)*0.44*sunAbove;
+ vec3 sunCore=mix(mix(gHot,gGold,0.55)*2.1,vec3(2.85,1.92,0.78),pow(limb,0.62));
+ col+=(gGold*corona*0.78+gOrange*(halo*0.68+dustHaloRing))*horizonClip;
  col=mix(col,sunCore,disc);
 
  // As duas luas de Arrakis: Krelln (maior) e Muad'Dib (menor).
@@ -212,6 +242,7 @@ export function createDesertMaterial(sunDir) {
     uColOrange: { value: new THREE.Color(PALETTE.orange) },
     uColGold: { value: new THREE.Color(PALETTE.gold) },
     uWormCraters: { value: Array.from({ length: MAX_WORM_CRATERS }, () => new THREE.Vector4(0, 0, 0, 0)) },
+    uThumperPulse: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
 
   const desertMaterial = new THREE.MeshStandardMaterial({
@@ -230,6 +261,7 @@ export function createDesertMaterial(sunDir) {
     shader.uniforms.uColOrange = desertUniforms.uColOrange;
     shader.uniforms.uColGold = desertUniforms.uColGold;
     shader.uniforms.uWormCraters = desertUniforms.uWormCraters;
+    shader.uniforms.uThumperPulse = desertUniforms.uThumperPulse;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -237,9 +269,19 @@ export function createDesertMaterial(sunDir) {
         `#include <common>
 attribute vec4 aTerrainData;
 uniform vec4 uWormCraters[12];
+uniform vec4 uThumperPulse;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying vec4 vTerrainData;
+float thumperWaveOffset(vec2 xz,vec4 tp){
+ if(tp.w<=0.001)return 0.0;
+ float d=distance(xz,tp.xy);
+ if(d>=18.0)return 0.0;
+ float front=mix(0.45,12.5,tp.z);
+ float env=exp(-pow((d-front)/1.5,2.0));
+ float tremble=sin(d*4.6-tp.z*22.0)*exp(-d*0.24);
+ return (env*0.28+tremble*0.18)*tp.w;
+}
 float wormCraterOffset(vec2 xz,vec4 cr){
  if(cr.z<=0.01)return 0.0;
  float d=distance(xz,cr.xy);
@@ -261,6 +303,7 @@ vTerrainData=aTerrainData;
 for(int wi=0;wi<12;wi++){
  transformed.y+=wormCraterOffset(transformed.xz,uWormCraters[wi]);
 }
+transformed.y+=thumperWaveOffset(transformed.xz,uThumperPulse);
 vWorldNormal=normalize(mat3(modelMatrix)*objectNormal);
 vWorldPos=(modelMatrix*vec4(transformed,1.0)).xyz;`
       );
@@ -281,6 +324,7 @@ uniform float uTime;
 uniform vec3 uColOrange;
 uniform vec3 uColGold;
 uniform vec4 uWormCraters[12];
+uniform vec4 uThumperPulse;
 float duneHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float duneNoise(vec2 p){
  vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);
@@ -325,17 +369,27 @@ for(int wi=0;wi<12;wi++){
 if(wChurn>0.005){
  baseTone=mix(baseTone,colWine*0.72,wChurn*0.68*sandMask);
 }
+if(uThumperPulse.w>0.001){
+ float td=distance(vWorldPos.xz,uThumperPulse.xy);
+ if(td<14.0){
+  float front=mix(0.45,10.5,uThumperPulse.z);
+  float ringEnv=exp(-pow((td-front)/0.95,2.0));
+  float ringWave=sin((td-front)*5.6);
+  float innerShake=smoothstep(4.2,0.4,td)*uThumperPulse.w;
+  baseTone=mix(baseTone,colWine*0.82,clamp((-ringWave*ringEnv*0.5+innerShake*0.42)*uThumperPulse.w,0.0,0.45)*sandMask);
+  baseTone=mix(baseTone,colGold*1.08,clamp(max(0.0,ringWave)*ringEnv*0.52*uThumperPulse.w,0.0,0.38)*sandMask);
+ }
+}
 if(spice>0.01){
  vec3 spiceDeep=vec3(0.32,0.05,0.12);
  vec3 spiceCinnamon=vec3(0.86,0.22,0.12);
  vec3 spiceShimmer=vec3(1.00,0.68,0.16);
  float ribbon=pow(1.0-abs(sin(vWorldPos.x*0.26+vWorldPos.z*0.21+patchN*6.0-uTime*0.35)),4.0);
  float shimmerWave=0.5+0.5*sin(vWorldPos.x*0.42-vWorldPos.z*0.36+uTime*1.8+patchN*8.0);
- vec2 microCell=floor(vWorldPos.xz*2.4);
- float microRand=duneHash(microCell);
+ float microRand=duneNoise(vWorldPos.xz*6.5);
  vec3 halfVec=normalize(normalize(uLightDir)+normalize(cameraPosition-vWorldPos));
  float specView=pow(max(dot(wn,halfVec),0.0),14.0);
- float glint=step(0.82,microRand)*(0.35+0.65*sin(uTime*3.8+microRand*48.0))*(0.35+0.65*specView);
+ float glint=smoothstep(0.76,0.96,microRand)*(0.35+0.65*sin(uTime*3.8+microRand*24.0))*(0.35+0.65*specView);
  vec3 spiceCol=mix(spiceDeep,spiceCinnamon,0.35+0.55*sunFacing);
  spiceCol=mix(spiceCol,spiceShimmer,ribbon*0.38*shimmerWave);
  baseTone=mix(baseTone,spiceCol,clamp(spice*0.86,0.0,0.88)*sandMask);
@@ -367,6 +421,17 @@ if(rippleFade>0.005){
  float micro=cos(wp.x*2.1-wp.y*1.2+warp*1.8)*0.032;
  float amp=(dRipple+micro)*rippleFade*(0.55+0.45*smoothstep(0.0,10.0,vTerrainData.x));
  vec3 pertWorld=vec3(-0.92*amp,0.0,-0.42*amp);
+ if(uThumperPulse.w>0.001){
+  vec2 tdVec=vWorldPos.xz-uThumperPulse.xy;
+  float td=length(tdVec);
+  if(td>0.12&&td<14.0){
+   vec2 rDir=tdVec/td;
+   float front=mix(0.45,10.5,uThumperPulse.z);
+   float env=exp(-pow((td-front)/1.35,2.0))+exp(-td*0.45)*0.45;
+   float dPulse=cos((td-front)*6.4)*0.46*env*uThumperPulse.w;
+   pertWorld+=vec3(rDir.x*dPulse,0.0,rDir.y*dPulse);
+  }
+ }
  vec3 pertView=(viewMatrix*vec4(pertWorld,0.0)).xyz;
  normal=normalize(normal+pertView);
 }`

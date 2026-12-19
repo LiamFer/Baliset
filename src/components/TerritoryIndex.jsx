@@ -31,7 +31,7 @@ export function TerritoryIndex({ songs, selectedId, open, onSelectSong, onClose 
   return (
     <aside id="territoryIndex" aria-label="Índice cartográfico">
       <div className="indexHead">
-        <span className="indexTitle">ÍNDICE CARTOGRÁFICO</span>
+        <span className="indexTitle">REPERTÓRIO · FAIXAS</span>
         <button type="button" className="indexClose" onClick={onClose} aria-label="Fechar índice">
           ×
         </button>

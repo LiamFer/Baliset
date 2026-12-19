@@ -94,6 +94,7 @@ export function createDuneEngine(container, callbacks = {}) {
   const fillLight = new THREE.DirectionalLight(solarState.fillColor, solarState.fillIntensity);
   fillLight.position.set(760, 260, 640);
   scene.add(fillLight);
+  scene.add(fillLight.target);
 
   // Céu, material do deserto e terreno
   const sky = createSkyDome(solarState.sunDir);
@@ -223,6 +224,173 @@ void main(){
   let playing = false;
   let speed = 1;
   let fly = null;
+
+  // Estado cinemático da abertura em close no Thumper (ARRIVING AT ARRAKIS)
+  let introActive = false;
+  let introMark = null;
+  let heroThumper = null;
+  let introHeroWorld = new THREE.Vector3();
+  let introCamBase = new THREE.Vector3();
+  let introTargetBase = new THREE.Vector3();
+  let introSideDir = new THREE.Vector3(1, 0, 0);
+  let introFwdDir = new THREE.Vector3(0, 0, -1);
+  let introElapsed = 0;
+  let introLastBeatIdx = -1;
+  let introShockElapsed = -1;
+  let readyNotified = false;
+  const INTRO_SOLAR_HOUR = 17.28;
+
+  function setShadowFrustumSpan(span) {
+    sun.shadow.camera.left = -span;
+    sun.shadow.camera.right = span;
+    sun.shadow.camera.top = span;
+    sun.shadow.camera.bottom = -span;
+    sun.shadow.camera.updateProjectionMatrix();
+  }
+
+  function setupIntroPose() {
+    // Usa duna natural independente do repertório do usuário (funciona igual com 0 ou 100 músicas, sem Thumpers extras perto)
+    const introDune = terrain.getIntroDune();
+    const fallbackDunes = terrain.getDecorDunes();
+    const sources = introDune
+      ? [{ x: introDune.x, z: introDune.z, field: introDune.field }]
+      : fallbackDunes.slice(0, 4).map((d) => ({ x: d.x, z: d.z, field: d.field }));
+    if (!sources.length) {
+      introActive = false;
+      focusOverview(false);
+      return;
+    }
+
+    // Avalia Sol de fim de tarde para posicionar o disco solar logo acima das montanhas no centro
+    const introSolarTmp = createSolarState();
+    evaluateSolarState(INTRO_SOLAR_HOUR, introSolarTmp);
+    const fwd = new THREE.Vector3(introSolarTmp.sunDir.x, 0, introSolarTmp.sunDir.z).normalize();
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
+
+    // Busca puramente analítica (<0.3ms) sem raycasts no loop
+    const sampleNormalY = (wx, wz) => {
+      const hx = terrain.worldTerrainHeight(wx + 1.2, wz) - terrain.worldTerrainHeight(wx - 1.2, wz);
+      const hz = terrain.worldTerrainHeight(wx, wz + 1.2) - terrain.worldTerrainHeight(wx, wz - 1.2);
+      return 2.4 / Math.hypot(hx, 2.4, hz);
+    };
+
+    let bestSpot = null;
+    let bestScore = -Infinity;
+
+    for (const src of sources) {
+      const baseSpots = src.field.crestSamples ? src.field.crestSamples() : [[0, 0]];
+      for (const [cx, cz] of baseSpots) {
+        for (let ox = -8; ox <= 8; ox += 4) {
+          for (let oz = -8; oz <= 8; oz += 4) {
+            const wx = src.x + cx + ox;
+            const wz = src.z + cz + oz;
+            const ny = sampleNormalY(wx, wz);
+            if (ny < 0.86) continue;
+
+            const h = terrain.worldTerrainHeight(wx, wz);
+            const camX = wx - fwd.x * 5.6 + right.x * 1.95;
+            const camZ = wz - fwd.z * 5.6 + right.z * 1.95;
+            const camY = terrain.worldTerrainHeight(camX, camZ);
+            const midCam = terrain.worldTerrainHeight((wx + camX) * 0.5, (wz + camZ) * 0.5);
+            const camFwd2 = terrain.worldTerrainHeight(camX + fwd.x * 2.5, camZ + fwd.z * 2.5);
+            const camFwd4 = terrain.worldTerrainHeight(camX + fwd.x * 4.8, camZ + fwd.z * 4.8);
+            const nearFront = terrain.worldTerrainHeight(wx + fwd.x * 3.5, wz + fwd.z * 3.5);
+            const rightFront = terrain.worldTerrainHeight(wx + fwd.x * 6 + right.x * 3.8, wz + fwd.z * 6 + right.z * 3.8);
+            const midFront = terrain.worldTerrainHeight(wx + fwd.x * 14, wz + fwd.z * 14);
+            const farFront = terrain.worldTerrainHeight(wx + fwd.x * 38, wz + fwd.z * 38);
+
+            const camFloorMax = Math.max(camY, camFwd2, camFwd4);
+            const lineClear =
+              midCam <= h + 0.05 &&
+              camFloorMax <= h + 0.25 &&
+              nearFront <= h - 0.05 &&
+              rightFront <= h - 0.15;
+            if (!lineClear) continue;
+
+            const dropFront = Math.min(10, h - midFront) * 1.9 + Math.min(20, h - farFront) * 1.1;
+            const camSlopeOk = camFloorMax <= h + 0.1 ? 10.0 : -12.0;
+            const mesaPenalty = terrain.isPointNearMesa(wx, wz, 18) ? -25.0 : 0;
+            const score = h * 0.75 + dropFront + ny * 12.0 + camSlopeOk + mesaPenalty;
+
+            if (score > bestScore) {
+              bestScore = score;
+              bestSpot = { wx, wz, sandY: h, camYGround: camFloorMax };
+            }
+          }
+        }
+      }
+    }
+
+    if (!bestSpot) {
+      introActive = false;
+      focusOverview(false);
+      return;
+    }
+
+    // Raycast pontual (apenas 5 raios no único chunk vencedor) para colar o Thumper perfeitamente no triângulo da areia
+    const { wx, wz, sandY, camYGround } = bestSpot;
+    const chunkMesh = terrain.getChunkMeshAt(wx, wz);
+    const groundRay = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const snapRenderedY = (rx, rz, fallback) => {
+      groundRay.set(new THREE.Vector3(rx, 400, rz), downDir);
+      const hits = groundRay.intersectObject(chunkMesh, false);
+      return hits.length ? hits[0].point.y : fallback;
+    };
+
+    const centerY = snapRenderedY(wx, wz, sandY);
+    const collarMinY = Math.min(
+      centerY,
+      snapRenderedY(wx + 0.35, wz, centerY),
+      snapRenderedY(wx - 0.35, wz, centerY),
+      snapRenderedY(wx, wz + 0.35, centerY),
+      snapRenderedY(wx, wz - 0.35, centerY)
+    );
+
+    if (heroThumper) {
+      clearGroup(heroThumper.root, scene);
+      heroThumper = null;
+    }
+
+    heroThumper = createThumperMarker(outpostAssets, wx, collarMinY - 0.14, wz, 1.35);
+    scene.add(heroThumper.root);
+    introMark = heroThumper;
+    introHeroWorld.set(wx, heroThumper.root.position.y, wz);
+
+    introFwdDir.copy(fwd);
+    introSideDir.copy(right);
+
+    const camX = wx - fwd.x * 5.6 + right.x * 1.95;
+    const camZ = wz - fwd.z * 5.6 + right.z * 1.95;
+    const camY = Math.max(introHeroWorld.y + 1.55, camYGround + 1.05);
+
+    introCamBase.set(camX, camY, camZ);
+    const lookDir = fwd.clone().setY(0.032).normalize();
+    introTargetBase.copy(introCamBase).addScaledVector(lookDir, 28);
+
+    introActive = true;
+    introElapsed = 0.34;
+    introLastBeatIdx = -1;
+    introShockElapsed = 0.04;
+    heroThumper.triggerImpact();
+    controls.enabled = false;
+    fly = null;
+
+    camera.position.copy(introCamBase);
+    camera.lookAt(introTargetBase);
+    setShadowFrustumSpan(18);
+  }
+
+  function finishIntro() {
+    if (!introActive) return;
+    introActive = false;
+    introMark = null;
+    controls.target.copy(introCamBase).addScaledVector(introFwdDir, 12);
+    controls.enabled = true;
+    controls.update();
+    setShadowFrustumSpan(SHADOW_SPAN);
+    focusOverview(true);
+  }
 
   function syncSietches() {
     while (sietchGroups.length) {
@@ -512,8 +680,8 @@ void main(){
     else labelElements.delete(id);
   }
 
-  function applySolarToScene() {
-    evaluateSolarState(solarHour, solarState);
+  function applySolarToScene(hourOverride = null) {
+    evaluateSolarState(hourOverride !== null ? hourOverride : solarHour, solarState);
     sun.color.copy(solarState.keyLightColor);
     sun.intensity = solarState.keyLightIntensity;
     hemiLight.color.copy(solarState.hemiSkyColor);
@@ -655,27 +823,56 @@ void main(){
         if (callbacks.onSolarHourUpdate) callbacks.onSolarHourUpdate(solarHour);
       }
     }
-    applySolarToScene();
-
-    if (fly) {
-      const k = 1 - Math.exp(-4.4 * dt);
-      camera.position.lerp(fly.position, k);
-      controls.target.lerp(fly.target, k);
-      if (camera.position.distanceTo(fly.position) < 0.35) fly = null;
+    applySolarToScene(introActive ? INTRO_SOLAR_HOUR : null);
+    if (introActive) {
+      // Rebote quente da areia iluminando diretamente a frente do Thumper contra o Sol de fundo
+      fillLight.color.setHex(0xF6B05C);
+      fillLight.intensity = 1.9;
+      fillLight.position.copy(introCamBase).addScaledVector(introSideDir, 2.5).add(new THREE.Vector3(0, 2.8, 0));
+      fillLight.target.position.copy(introHeroWorld).add(new THREE.Vector3(0, 1.2, 0));
+      fillLight.target.updateMatrixWorld();
+    } else {
+      fillLight.position.set(760, 260, 640);
+      fillLight.target.position.set(0, 0, 0);
+      fillLight.target.updateMatrixWorld();
     }
 
-    controls.update();
+    if (introActive && introMark) {
+      introElapsed += dt;
+      // Leve drift horizontal mantendo o Sol centralizado e o Thumper na esquerda (sem OrbitControls clampando o ângulo!)
+      const drift = Math.min(1, introElapsed / 3.4);
+      camera.position
+        .copy(introCamBase)
+        .addScaledVector(introFwdDir, drift * 0.25);
+      camera.lookAt(introTargetBase);
+    } else {
+      if (fly) {
+        const k = 1 - Math.exp(-4.4 * dt);
+        camera.position.lerp(fly.position, k);
+        controls.target.lerp(fly.target, k);
+        if (camera.position.distanceTo(fly.position) < 0.35) fly = null;
+      }
+      controls.update();
+    }
     camera.updateMatrixWorld();
     _projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projScreenMatrix);
     sky.skyMesh.position.copy(camera.position);
 
-    const snap = 32;
-    sunTargetSnapped.set(Math.round(controls.target.x / snap) * snap, 0, Math.round(controls.target.z / snap) * snap);
-    sun.target.position.copy(sunTargetSnapped);
-    sun.position.copy(sunTargetSnapped).addScaledVector(solarState.keyLightDir, 2200);
-    sun.target.updateMatrixWorld();
-    terrain.updateShadowCulling(sunTargetSnapped.x, sunTargetSnapped.z, SHADOW_SPAN);
+    if (introActive && introMark) {
+      sunTargetSnapped.copy(introHeroWorld);
+      sun.target.position.copy(introHeroWorld);
+      sun.position.copy(introHeroWorld).addScaledVector(solarState.keyLightDir, 420);
+      sun.target.updateMatrixWorld();
+      terrain.updateShadowCulling(introHeroWorld.x, introHeroWorld.z, 260);
+    } else {
+      const snap = 32;
+      sunTargetSnapped.set(Math.round(controls.target.x / snap) * snap, 0, Math.round(controls.target.z / snap) * snap);
+      sun.target.position.copy(sunTargetSnapped);
+      sun.position.copy(sunTargetSnapped).addScaledVector(solarState.keyLightDir, 2200);
+      sun.target.updateMatrixWorld();
+      terrain.updateShadowCulling(sunTargetSnapped.x, sunTargetSnapped.z, SHADOW_SPAN);
+    }
 
     const selectedSong = selectedId ? engineSongs.get(selectedId) : null;
     if (selectedSong && playing) {
@@ -715,6 +912,54 @@ void main(){
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
 
+    if (heroThumper) {
+      const isIntroHero = introActive && introMark === heroThumper;
+      heroThumper.gemMat.emissive.setHex(isIntroHero ? 0xF2A81D : 0x591616);
+      heroThumper.gemMat.emissiveIntensity = isIntroHero ? 1.35 : 0.35 + solarState.nightFactor * 0.55;
+      if (isIntroHero) {
+        const cycle = introElapsed * 0.96;
+        const cycleIdx = Math.floor(cycle);
+        const phase = cycle - cycleIdx;
+        let lift = 0;
+        if (phase < 0.56) {
+          const p = phase / 0.56;
+          lift = 1 - Math.pow(1 - p, 2.4);
+        } else if (phase < 0.72) {
+          lift = 1;
+        } else if (phase < 0.84) {
+          const p = (phase - 0.72) / 0.12;
+          lift = Math.pow(1 - p, 2.8);
+        } else {
+          lift = 0;
+          if (cycleIdx > introLastBeatIdx) {
+            introLastBeatIdx = cycleIdx;
+            introShockElapsed = 0.001;
+            heroThumper.triggerImpact();
+          }
+        }
+        heroThumper.hammer.position.y = heroThumper.hammerBaseY + lift * 0.58;
+        if (introShockElapsed > 0) {
+          introShockElapsed += dt;
+          const sp = Math.min(1, introShockElapsed / 0.86);
+          const strength = Math.pow(1 - sp, 1.35);
+          heroThumper.ringMat.uniforms.uProgress.value = sp;
+          heroThumper.ringMat.uniforms.uOpacity.value = strength * 0.88;
+          desert.desertUniforms.uThumperPulse.value.set(introHeroWorld.x, introHeroWorld.z, sp, strength);
+          if (sp >= 1) introShockElapsed = -1;
+        } else {
+          heroThumper.ringMat.uniforms.uOpacity.value = 0;
+        }
+      } else {
+        heroThumper.hammer.position.y = heroThumper.hammerBaseY;
+        heroThumper.ringMat.uniforms.uOpacity.value = 0;
+      }
+      heroThumper.updateBurst(dt);
+      if (!introActive && !fly) {
+        clearGroup(heroThumper.root, scene);
+        heroThumper = null;
+      }
+    }
+
     for (let si = 0; si < orderedSongs.length; si++) {
       const s = orderedSongs[si];
       const dx = s.x - camera.position.x;
@@ -722,28 +967,78 @@ void main(){
       const camDistSq = dx * dx + dz * dz;
 
       s.marks.forEach((m, i) => {
+        const isIntroHero = introActive && introMark === m;
         const active = selectedId === s.id && currentPassageIndex === i;
-        m.gemMat.emissive.setHex(active ? 0xF2A81D : 0x591616);
-        m.gemMat.emissiveIntensity = active ? 1.8 : 0.35 + solarState.nightFactor * 0.55;
-        if (active && playing) {
+        m.gemMat.emissive.setHex(active || isIntroHero ? 0xF2A81D : 0x591616);
+        m.gemMat.emissiveIntensity = isIntroHero ? 1.35 : active ? 1.8 : 0.35 + solarState.nightFactor * 0.55;
+
+        if (isIntroHero) {
+          const cycle = introElapsed * 0.96;
+          const cycleIdx = Math.floor(cycle);
+          const phase = cycle - cycleIdx;
+          let lift = 0;
+          if (phase < 0.56) {
+            const p = phase / 0.56;
+            lift = 1 - Math.pow(1 - p, 2.4);
+          } else if (phase < 0.72) {
+            lift = 1;
+          } else if (phase < 0.84) {
+            const p = (phase - 0.72) / 0.12;
+            lift = Math.pow(1 - p, 2.8);
+          } else {
+            lift = 0;
+            if (cycleIdx > introLastBeatIdx) {
+              introLastBeatIdx = cycleIdx;
+              introShockElapsed = 0.001;
+              m.triggerImpact();
+            }
+          }
+          m.hammer.position.y = m.hammerBaseY + lift * 0.58;
+          if (introShockElapsed > 0) {
+            introShockElapsed += dt;
+            const sp = Math.min(1, introShockElapsed / 0.86);
+            const strength = Math.pow(1 - sp, 1.35);
+            m.ringMat.uniforms.uProgress.value = sp;
+            m.ringMat.uniforms.uOpacity.value = strength * 0.88;
+            desert.desertUniforms.uThumperPulse.value.set(introHeroWorld.x, introHeroWorld.z, sp, strength);
+            if (sp >= 1) introShockElapsed = -1;
+          } else {
+            m.ringMat.uniforms.uOpacity.value = 0;
+          }
+        } else if (active && playing) {
           const beat = (elapsed * 1.45) % 1;
           const lift = beat < 0.78 ? beat / 0.78 : Math.pow(1 - (beat - 0.78) / 0.22, 2.2);
-          m.hammer.position.y = 1.06 + lift * 0.34;
-          m.spring.scale.y = 1 + lift * 0.35;
+          m.hammer.position.y = m.hammerBaseY + lift * 0.52;
           const shock = (beat + 0.03) % 1;
+          if (shock < 0.05 && m.lastBeatShock !== Math.floor(elapsed * 1.45)) {
+            m.lastBeatShock = Math.floor(elapsed * 1.45);
+            m.triggerImpact();
+          }
           m.ringMat.uniforms.uProgress.value = shock;
           m.ringMat.uniforms.uOpacity.value = (1 - shock) * 0.68;
+          desert.desertUniforms.uThumperPulse.value.set(
+            s.x + m.root.position.x,
+            s.z + m.root.position.z,
+            shock,
+            (1 - shock) * 0.55
+          );
         } else if (active) {
-          m.hammer.position.y = 1.08;
-          m.spring.scale.y = 1;
+          m.hammer.position.y = m.hammerBaseY;
           m.ringMat.uniforms.uProgress.value = 0.35;
           m.ringMat.uniforms.uOpacity.value = 0.25;
         } else {
-          m.hammer.position.y = 1.08;
-          m.spring.scale.y = 1;
+          m.hammer.position.y = m.hammerBaseY;
           m.ringMat.uniforms.uOpacity.value = 0;
         }
+        m.updateBurst(dt);
       });
+
+      if (!introActive && !(selectedId && playing)) {
+        const pulse = desert.desertUniforms.uThumperPulse.value;
+        if (pulse.w > 0.001) {
+          pulse.w = Math.max(0, pulse.w - dt * 2.2);
+        }
+      }
 
       if (s.spiceMist) {
         const sm = s.spiceMist;
@@ -832,13 +1127,32 @@ void main(){
 
     harvesterSystem.update(dt, elapsed, activeWorms, terrain.worldTerrainHeight, solarState.nightFactor);
     ornithopterFleet.update(elapsed, sunTargetSnapped, SHADOW_SPAN);
+
+    // Micro-tremor sísmico na câmera sincronizado ao impacto do Thumper na abertura
+    let shakeY = 0;
+    let shakeX = 0;
+    if (introActive && introShockElapsed > 0 && introShockElapsed < 0.42) {
+      const env = Math.exp(-introShockElapsed * 8.5);
+      shakeY = Math.sin(introShockElapsed * 74) * env * 0.065;
+      shakeX = Math.cos(introShockElapsed * 53) * env * 0.025;
+      camera.position.y += shakeY;
+      camera.position.x += shakeX;
+    }
     renderer.render(scene, camera);
+    if (shakeY !== 0 || shakeX !== 0) {
+      camera.position.y -= shakeY;
+      camera.position.x -= shakeX;
+    }
+    if (!readyNotified) {
+      readyNotified = true;
+      if (callbacks.onReady) callbacks.onReady();
+    }
   }
 
   function start() {
-    focusOverview(false);
+    readyNotified = false;
+    setupIntroPose();
     animate();
-    if (callbacks.onReady) callbacks.onReady();
   }
 
   function dispose() {
@@ -861,6 +1175,7 @@ void main(){
       clearGroup(sietchGroups.pop(), scene);
     }
     clearGroup(roamingWorm.group, scene);
+    if (heroThumper) clearGroup(heroThumper.root, scene);
     ornithopterFleet.dispose();
     ornithopterAssets.dispose();
     harvesterSystem.dispose();
@@ -891,6 +1206,7 @@ void main(){
     syncSongs,
     selectSong,
     focusOverview,
+    finishIntro,
     setPlayback,
     setSolarCycle,
     setLabelElement,

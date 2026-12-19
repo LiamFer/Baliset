@@ -5,9 +5,11 @@ import { makeSoftDustMaterial } from './sky.js';
 
 export function createOutpostAssets() {
   const sharedMats = {
-    metalDark: new THREE.MeshStandardMaterial({ color: 0x271714, roughness: 0.48, metalness: 0.62 }),
-    metalBronze: new THREE.MeshStandardMaterial({ color: 0x784b2c, roughness: 0.44, metalness: 0.55 }),
-    metalSteel: new THREE.MeshStandardMaterial({ color: 0x4b3b34, roughness: 0.36, metalness: 0.72 }),
+    metalDark: new THREE.MeshStandardMaterial({ color: 0x322622, roughness: 0.44, metalness: 0.52 }),
+    metalGunmetal: new THREE.MeshStandardMaterial({ color: 0x5c4e48, roughness: 0.36, metalness: 0.58 }),
+    metalBronze: new THREE.MeshStandardMaterial({ color: 0x8a5b3c, roughness: 0.40, metalness: 0.48 }),
+    metalSteel: new THREE.MeshStandardMaterial({ color: 0x998e86, roughness: 0.28, metalness: 0.64 }),
+    sandMound: new THREE.MeshStandardMaterial({ color: 0xD8781C, roughness: 0.96, metalness: 0.0 }),
     tentCanvas: new THREE.MeshStandardMaterial({ color: 0x4b241a, roughness: 0.92, metalness: 0.04 }),
     tentRib: new THREE.MeshStandardMaterial({ color: 0x2a1410, roughness: 0.85, metalness: 0.18 }),
     wakeSand: new THREE.MeshStandardMaterial({ color: 0xA63B1A, roughness: 0.96, metalness: 0 }),
@@ -15,37 +17,71 @@ export function createOutpostAssets() {
   };
 
   const sharedGeos = {
-    thumperAnchor: new THREE.LatheGeometry(
+    // Colar de areia ajustado que mergulha na duna sem criar borda flutuante em encostas
+    thumperMound: new THREE.LatheGeometry(
       [
-        new THREE.Vector2(0.01, 0),
-        new THREE.Vector2(0.5, 0),
-        new THREE.Vector2(0.46, 0.08),
-        new THREE.Vector2(0.3, 0.14),
-        new THREE.Vector2(0.24, 0.24),
-        new THREE.Vector2(0.18, 0.28),
+        new THREE.Vector2(0.46, -0.48),
+        new THREE.Vector2(0.34, -0.10),
+        new THREE.Vector2(0.24, 0.03),
+        new THREE.Vector2(0.18, 0.07),
+        new THREE.Vector2(0.14, 0.05),
       ],
-      12
+      28
     ),
-    thumperFin: new THREE.BoxGeometry(0.055, 0.26, 0.42),
-    thumperBarrel: new THREE.CylinderGeometry(0.14, 0.16, 0.88, 12),
-    thumperCollar: new THREE.CylinderGeometry(0.185, 0.185, 0.09, 12),
-    thumperGuideRod: new THREE.CylinderGeometry(0.022, 0.022, 0.78, 8),
-    thumperSpringCoil: new THREE.TorusGeometry(0.11, 0.02, 6, 14),
-    thumperAnvil: new THREE.LatheGeometry(
+    // Ponta fincada na areia (4 aletas verticais afiadas)
+    thumperSpike: new THREE.ConeGeometry(0.125, 1.25, 4),
+    // Rosca/manga inferior com ranhuras horizontais
+    thumperThreadBody: new THREE.CylinderGeometry(0.185, 0.175, 0.28, 20),
+    thumperThreadRing: new THREE.TorusGeometry(0.192, 0.014, 6, 22),
+    // Corpo cônico inferior (campânula com nervuras)
+    thumperLowerHousing: new THREE.LatheGeometry(
       [
-        new THREE.Vector2(0.01, 0),
-        new THREE.Vector2(0.19, 0),
-        new THREE.Vector2(0.22, 0.07),
-        new THREE.Vector2(0.15, 0.16),
-        new THREE.Vector2(0.17, 0.26),
-        new THREE.Vector2(0.23, 0.32),
-        new THREE.Vector2(0.2, 0.38),
-        new THREE.Vector2(0.01, 0.38),
+        new THREE.Vector2(0.185, 0.0),
+        new THREE.Vector2(0.215, 0.10),
+        new THREE.Vector2(0.295, 0.30),
+        new THREE.Vector2(0.325, 0.44),
+        new THREE.Vector2(0.355, 0.48),
       ],
-      12
+      24
     ),
-    thumperSlit: new THREE.TorusGeometry(0.172, 0.022, 6, 16),
-    thumperShock: new THREE.PlaneGeometry(3.8, 3.8),
+    thumperLowerRib: new THREE.BoxGeometry(0.055, 0.36, 0.07),
+    // Anel dentado (20 dentes) da cintura + cavidade da bigorna
+    thumperWaistFlange: new THREE.LatheGeometry(
+      [
+        new THREE.Vector2(0.355, 0.0),
+        new THREE.Vector2(0.375, 0.04),
+        new THREE.Vector2(0.375, 0.14),
+        new THREE.Vector2(0.305, 0.15),
+        new THREE.Vector2(0.285, 0.12),
+        new THREE.Vector2(0.145, 0.12),
+      ],
+      28
+    ),
+    thumperTooth: new THREE.BoxGeometry(0.052, 0.095, 0.055),
+    // Haste central do pistão + anéis de vedação (visíveis quando estendido)
+    thumperShaft: new THREE.CylinderGeometry(0.125, 0.125, 0.74, 20),
+    thumperShaftGroove: new THREE.TorusGeometry(0.127, 0.012, 6, 20),
+    // Cabeça do martelo (câmara superior com nervuras verticais e domo)
+    thumperHammerBody: new THREE.LatheGeometry(
+      [
+        new THREE.Vector2(0.13, 0.0),
+        new THREE.Vector2(0.275, 0.0),
+        new THREE.Vector2(0.315, 0.07),
+        new THREE.Vector2(0.305, 0.54),
+        new THREE.Vector2(0.285, 0.64),
+        new THREE.Vector2(0.235, 0.74),
+        new THREE.Vector2(0.145, 0.81),
+        new THREE.Vector2(0.055, 0.835),
+        new THREE.Vector2(0.001, 0.84),
+      ],
+      24
+    ),
+    thumperHammerRib: new THREE.BoxGeometry(0.068, 0.46, 0.065),
+    thumperHammerSkirtTooth: new THREE.BoxGeometry(0.052, 0.12, 0.045),
+    thumperTopRing: new THREE.TorusGeometry(0.165, 0.014, 6, 24),
+    thumperTopBoss: new THREE.CylinderGeometry(0.052, 0.062, 0.028, 16),
+    thumperSlit: new THREE.TorusGeometry(0.295, 0.018, 6, 24),
+    thumperShock: new THREE.PlaneGeometry(7.2, 7.2),
     tentShell: new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
     tentRib: new THREE.TorusGeometry(0.78, 0.035, 6, 14, Math.PI),
     windMast: new THREE.CylinderGeometry(0.032, 0.085, 2.15, 6),
@@ -54,7 +90,10 @@ export function createOutpostAssets() {
     wakeWave: new THREE.DodecahedronGeometry(1, 1),
   };
 
-  sharedGeos.thumperSpringCoil.rotateX(Math.PI / 2);
+  sharedGeos.thumperSpike.rotateX(Math.PI);
+  sharedGeos.thumperThreadRing.rotateX(Math.PI / 2);
+  sharedGeos.thumperShaftGroove.rotateX(Math.PI / 2);
+  sharedGeos.thumperTopRing.rotateX(Math.PI / 2);
   sharedGeos.thumperSlit.rotateX(Math.PI / 2);
   sharedGeos.thumperShock.rotateX(-Math.PI / 2);
 
@@ -86,70 +125,130 @@ export function clearGroup(g, scene) {
   if (scene) scene.remove(g);
 }
 
-export function createThumperMarker(assets, x, y, z) {
+export function createThumperMarker(assets, x, y, z, scale = 1.35) {
   const { sharedGeos, sharedMats } = assets;
   const root = new THREE.Group();
   root.position.set(x, y, z);
+  root.scale.setScalar(scale);
 
-  const anchor = markShared(new THREE.Mesh(sharedGeos.thumperAnchor, sharedMats.metalDark));
-  anchor.castShadow = true;
-  root.add(anchor);
+  // Estaca fincada na areia (com parte visível emergindo caso a duna seja inclinada)
+  const spike = markShared(new THREE.Mesh(sharedGeos.thumperSpike, sharedMats.metalDark));
+  spike.position.y = -0.35;
+  spike.castShadow = true;
+  root.add(spike);
 
-  for (let k = 0; k < 4; k++) {
-    const a = k * (Math.PI * 0.5) + 0.4;
-    const fin = markShared(new THREE.Mesh(sharedGeos.thumperFin, sharedMats.metalBronze));
-    fin.position.set(Math.cos(a) * 0.3, 0.12, Math.sin(a) * 0.3);
-    fin.rotation.y = -a + Math.PI * 0.5;
-    fin.rotation.x = 0.55;
-    fin.castShadow = true;
-    root.add(fin);
+  // Manga rosqueada inferior (7 anéis nítidos)
+  const threadBody = markShared(new THREE.Mesh(sharedGeos.thumperThreadBody, sharedMats.metalDark));
+  threadBody.position.y = 0.14;
+  threadBody.castShadow = true;
+  threadBody.receiveShadow = true;
+  root.add(threadBody);
+  for (let ti = 0; ti < 7; ti++) {
+    const tr = markShared(new THREE.Mesh(sharedGeos.thumperThreadRing, sharedMats.metalGunmetal));
+    tr.position.y = 0.03 + ti * 0.036;
+    tr.castShadow = true;
+    root.add(tr);
   }
 
-  const barrel = markShared(new THREE.Mesh(sharedGeos.thumperBarrel, sharedMats.metalDark));
-  barrel.position.y = 0.62;
-  barrel.castShadow = true;
-  root.add(barrel);
+  // Corpo cônico inferior + 6 nervuras verticais
+  const lowerHousing = markShared(new THREE.Mesh(sharedGeos.thumperLowerHousing, sharedMats.metalGunmetal));
+  lowerHousing.position.y = 0.27;
+  lowerHousing.castShadow = true;
+  lowerHousing.receiveShadow = true;
+  root.add(lowerHousing);
 
-  for (const cy of [0.38, 0.66, 0.94]) {
-    const col = markShared(new THREE.Mesh(sharedGeos.thumperCollar, sharedMats.metalBronze));
-    col.position.y = cy;
-    root.add(col);
+  for (let k = 0; k < 6; k++) {
+    const a = k * (Math.PI / 3);
+    const rib = markShared(new THREE.Mesh(sharedGeos.thumperLowerRib, sharedMats.metalDark));
+    rib.position.set(Math.cos(a) * 0.265, 0.50, Math.sin(a) * 0.265);
+    rib.rotation.y = -a + Math.PI * 0.5;
+    rib.rotation.x = -0.27;
+    rib.castShadow = true;
+    root.add(rib);
   }
 
-  for (const sx of [-0.185, 0.185]) {
-    const rod = markShared(new THREE.Mesh(sharedGeos.thumperGuideRod, sharedMats.metalSteel));
-    rod.position.set(sx, 0.88, 0);
-    rod.castShadow = true;
-    root.add(rod);
+  // Anel dentado (bigorna da cintura com 20 dentes crenelados)
+  const waistFlange = markShared(new THREE.Mesh(sharedGeos.thumperWaistFlange, sharedMats.metalGunmetal));
+  waistFlange.position.y = 0.75;
+  waistFlange.castShadow = true;
+  waistFlange.receiveShadow = true;
+  root.add(waistFlange);
+
+  for (let k = 0; k < 20; k++) {
+    const a = (k / 20) * Math.PI * 2;
+    const tooth = markShared(new THREE.Mesh(sharedGeos.thumperTooth, sharedMats.metalDark));
+    tooth.position.set(Math.cos(a) * 0.378, 0.84, Math.sin(a) * 0.378);
+    tooth.rotation.y = -a + Math.PI * 0.5;
+    tooth.castShadow = true;
+    root.add(tooth);
   }
 
-  const spring = new THREE.Group();
-  spring.position.y = 1.02;
-  for (let c = 0; c < 4; c++) {
-    const coil = markShared(new THREE.Mesh(sharedGeos.thumperSpringCoil, sharedMats.metalBronze));
-    coil.position.y = c * 0.065;
-    spring.add(coil);
-  }
-  root.add(spring);
-
+  // Cabeça articulada do martelo + haste central do pistão (desliza para cima e bate)
+  const hammerBaseY = 0.90;
   const hammer = new THREE.Group();
-  hammer.position.y = 1.08;
-  const anvil = markShared(new THREE.Mesh(sharedGeos.thumperAnvil, sharedMats.metalDark));
-  anvil.castShadow = true;
-  hammer.add(anvil);
+  hammer.position.y = hammerBaseY;
+
+  const shaft = markShared(new THREE.Mesh(sharedGeos.thumperShaft, sharedMats.metalSteel));
+  shaft.position.y = -0.28;
+  shaft.castShadow = true;
+  shaft.receiveShadow = true;
+  hammer.add(shaft);
+
+  for (const gy of [-0.07, -0.115]) {
+    const groove = markShared(new THREE.Mesh(sharedGeos.thumperShaftGroove, sharedMats.metalDark));
+    groove.position.y = gy;
+    hammer.add(groove);
+  }
+
+  const hammerBody = markShared(new THREE.Mesh(sharedGeos.thumperHammerBody, sharedMats.metalGunmetal));
+  hammerBody.castShadow = true;
+  hammerBody.receiveShadow = true;
+  hammer.add(hammerBody);
+
+  // 8 nervuras verticais ao redor da câmara do martelo
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    const hRib = markShared(new THREE.Mesh(sharedGeos.thumperHammerRib, sharedMats.metalDark));
+    hRib.position.set(Math.cos(a) * 0.302, 0.33, Math.sin(a) * 0.302);
+    hRib.rotation.y = -a + Math.PI * 0.5;
+    hRib.rotation.x = 0.03;
+    hRib.castShadow = true;
+    hammer.add(hRib);
+  }
+
+  // 16 dentes/entalhes na saia inferior da cabeça do martelo (como na ref 2)
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2;
+    const sTooth = markShared(new THREE.Mesh(sharedGeos.thumperHammerSkirtTooth, sharedMats.metalBronze));
+    sTooth.position.set(Math.cos(a) * 0.312, 0.06, Math.sin(a) * 0.312);
+    sTooth.rotation.y = -a + Math.PI * 0.5;
+    sTooth.castShadow = true;
+    hammer.add(sTooth);
+  }
+
+  // Anéis concêntricos e pino central no domo superior
+  const topRing = markShared(new THREE.Mesh(sharedGeos.thumperTopRing, sharedMats.metalDark));
+  topRing.position.y = 0.802;
+  hammer.add(topRing);
+
+  const topBoss = markShared(new THREE.Mesh(sharedGeos.thumperTopBoss, sharedMats.metalDark));
+  topBoss.position.y = 0.842;
+  topBoss.castShadow = true;
+  hammer.add(topBoss);
 
   const slitMat = new THREE.MeshStandardMaterial({
     color: 0xF28E13,
     emissive: 0x591616,
     emissiveIntensity: 0.35,
-    roughness: 0.3,
+    roughness: 0.28,
   });
   const slit = new THREE.Mesh(sharedGeos.thumperSlit, slitMat);
   slit.userData.sharedGeo = true;
-  slit.position.y = 0.18;
+  slit.position.y = 0.015;
   hammer.add(slit);
   root.add(hammer);
 
+  // Onda sísmica suave e orgânica no plano da areia (sem quadrados pixelados)
   const ringMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -166,23 +265,120 @@ uniform float uProgress;
 uniform float uOpacity;
 varying vec2 vUv;
 float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float snoise(vec2 p){
+ vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.0-2.0*f);
+ return mix(mix(h2(i),h2(i+vec2(1.0,0.0)),u.x),mix(h2(i+vec2(0.0,1.0)),h2(i+vec2(1.0,1.0)),u.x),u.y);
+}
 void main(){
  vec2 p=(vUv-0.5)*2.0;
  float r=length(p);
- float ang=atan(p.y,p.x);
- float grit=0.82+0.36*h2(vec2(floor(ang*18.0),floor(r*24.0)));
- float waveR=mix(0.18,0.92,uProgress);
- float band=exp(-pow((r-waveR)/0.11,2.0));
- float fade=1.0-smoothstep(0.75,1.0,r);
- gl_FragColor=vec4(uColor,uOpacity*band*fade*grit);
+ float grain=0.84+0.32*snoise(p*28.0);
+ float waveR=mix(0.14,0.92,uProgress);
+ float band=exp(-pow((r-waveR)/0.075,2.0));
+ float echo=exp(-pow((r-max(0.08,waveR-0.20))/0.055,2.0))*0.42;
+ float fade=1.0-smoothstep(0.68,1.0,r);
+ gl_FragColor=vec4(uColor,uOpacity*(band+echo)*fade*grain);
 }`,
   });
   const ring = new THREE.Mesh(sharedGeos.thumperShock, ringMat);
   ring.userData.sharedGeo = true;
-  ring.position.y = 0.08;
+  ring.position.y = 0.06;
   root.add(ring);
 
-  return { root, hammer, spring, gemMat: slitMat, ring, ringMat };
+  // Spray radial de grãos de areia quando o martelo bate
+  const burstCount = 44;
+  const burstPos = new Float32Array(burstCount * 3);
+  const burstVel = new Float32Array(burstCount * 3);
+  const burstLife = new Float32Array(burstCount);
+  const burstGeo = new THREE.BufferGeometry();
+  burstGeo.setAttribute('position', new THREE.BufferAttribute(burstPos, 3));
+  burstGeo.setAttribute('aLife', new THREE.BufferAttribute(burstLife, 1));
+  const burstMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uColor: { value: new THREE.Color(0xF6B84C) },
+      uActive: { value: 0 },
+    },
+    vertexShader: `
+attribute float aLife;
+varying float vAlpha;
+void main(){
+ vAlpha=sin(clamp(aLife,0.0,1.0)*3.14159265)*0.88;
+ vec4 mv=modelViewMatrix*vec4(position,1.0);
+ gl_PointSize=clamp((1.0-aLife*0.45)*58.0/max(-mv.z,1.2),2.0,11.0);
+ gl_Position=projectionMatrix*mv;
+}`,
+    fragmentShader: `
+uniform vec3 uColor;
+uniform float uActive;
+varying float vAlpha;
+void main(){
+ float d=length(gl_PointCoord-0.5)*2.0;
+ if(d>1.0)discard;
+ float a=smoothstep(1.0,0.2,d)*vAlpha*uActive;
+ gl_FragColor=vec4(uColor,a);
+}`,
+  });
+  const burstPts = new THREE.Points(burstGeo, burstMat);
+  burstPts.frustumCulled = false;
+  root.add(burstPts);
+
+  let impactTimer = 0;
+
+  function triggerImpact() {
+    impactTimer = 0.72;
+    burstMat.uniforms.uActive.value = 1;
+    for (let i = 0; i < burstCount; i++) {
+      const a = (i / burstCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const rad = 0.34 + Math.random() * 0.26;
+      const spd = 1.4 + Math.random() * 2.2;
+      burstPos[i * 3] = Math.cos(a) * rad;
+      burstPos[i * 3 + 1] = 0.08 + Math.random() * 0.1;
+      burstPos[i * 3 + 2] = Math.sin(a) * rad;
+      burstVel[i * 3] = Math.cos(a) * spd;
+      burstVel[i * 3 + 1] = 1.15 + Math.random() * 1.85;
+      burstVel[i * 3 + 2] = Math.sin(a) * spd;
+      burstLife[i] = 0.02 + Math.random() * 0.08;
+    }
+    burstGeo.attributes.position.needsUpdate = true;
+    burstGeo.attributes.aLife.needsUpdate = true;
+  }
+
+  function updateBurst(dt) {
+    if (impactTimer <= 0) {
+      burstPts.visible = false;
+      return;
+    }
+    burstPts.visible = true;
+    impactTimer = Math.max(0, impactTimer - dt);
+    burstMat.uniforms.uActive.value = clamp(impactTimer / 0.68, 0, 1);
+    for (let i = 0; i < burstCount; i++) {
+      burstLife[i] = Math.min(1, burstLife[i] + dt * 1.45);
+      burstPos[i * 3] += burstVel[i * 3] * dt;
+      burstPos[i * 3 + 1] = Math.max(0.03, burstPos[i * 3 + 1] + burstVel[i * 3 + 1] * dt);
+      burstPos[i * 3 + 2] += burstVel[i * 3 + 2] * dt;
+      burstVel[i * 3] *= Math.max(0, 1 - dt * 1.6);
+      burstVel[i * 3 + 1] -= 5.8 * dt;
+      burstVel[i * 3 + 2] *= Math.max(0, 1 - dt * 1.6);
+    }
+    burstGeo.attributes.position.needsUpdate = true;
+    burstGeo.attributes.aLife.needsUpdate = true;
+  }
+
+  burstPts.visible = false;
+
+  return {
+    root,
+    hammer,
+    hammerBaseY,
+    gemMat: slitMat,
+    ring,
+    ringMat,
+    triggerImpact,
+    updateBurst,
+  };
 }
 
 export function createFremenOutpost(assets, s, worldTerrainHeight) {

@@ -159,6 +159,7 @@ export function createTerrainSystem(scene, desertMaterial) {
   const songEntries = [];
   let rockyMesas = [];
   let prevMesaBoxes = [];
+  let introDune = null;
   let staticIndexed = false;
 
   // Dunas distantes espalhadas por toda a planície vasta (r = 950..5200)
@@ -173,7 +174,7 @@ export function createTerrainSystem(scene, desertMaterial) {
       const wz = Math.sin(angle) * dist;
       const type = DUNE_TYPES[i % DUNE_TYPES.length];
       const field = makeDuneField(300 + i, R, H, 0.22 + r() * 0.35, wx, wz, type, 0);
-      decorFields.push({ x: wx, z: wz, field, limit: R * 4.45 });
+      decorFields.push({ x: wx, z: wz, field, limit: R * 4.45, H });
     }
   }
 
@@ -224,6 +225,8 @@ export function createTerrainSystem(scene, desertMaterial) {
 
     // Filtra dunas decorativas distantes para nunca invadirem músicas ou mesas rochosas.
     envBuckets.clear();
+    introDune = null;
+    let bestIntroH = -1;
     for (const m of rockyMesas) {
       const bounds = boundsForField(m.field, m.x, m.z);
       m.bounds = bounds;
@@ -254,6 +257,10 @@ export function createTerrainSystem(scene, desertMaterial) {
         }
       }
       if (!blocked) {
+        if (Math.hypot(d.x, d.z) < 2000 && d.H > bestIntroH) {
+          bestIntroH = d.H;
+          introDune = d;
+        }
         insertIntoBuckets(envBuckets, {
           field: d.field,
           x: d.x,
@@ -595,6 +602,9 @@ export function createTerrainSystem(scene, desertMaterial) {
         minZ: m.z - m.limit - 40,
         maxZ: m.z + m.limit + 40,
       })),
+      ...(introDune
+        ? [{ minX: introDune.x - 140, maxX: introDune.x + 140, minZ: introDune.z - 140, maxZ: introDune.z + 140 }]
+        : []),
     ];
     const overlapsFeature = (minX, maxX, minZ, maxZ, pad = 32) =>
       featureBoxes.some((b) => b.maxX + pad >= minX && b.minX - pad <= maxX && b.maxZ + pad >= minZ && b.minZ - pad <= maxZ);
@@ -715,10 +725,22 @@ export function createTerrainSystem(scene, desertMaterial) {
     return false;
   }
 
+  function getChunkMeshAt(wx, wz) {
+    for (const ch of terrainChunks.values()) {
+      if (wx >= ch.x0 && wx <= ch.x0 + ch.size && wz >= ch.z0 && wz <= ch.z0 + ch.size) {
+        return ch.mesh;
+      }
+    }
+    return outerMesh;
+  }
+
   return {
     terrainGroup,
     isStaticIndexed: () => staticIndexed,
     getMesas: () => rockyMesas,
+    getIntroDune: () => introDune,
+    getDecorDunes: () => decorFields,
+    getChunkMeshAt,
     isPointNearMesa,
     rebuildFieldIndex,
     sampleTerrainInfo,

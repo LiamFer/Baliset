@@ -26,6 +26,7 @@ export default function App() {
   const [markIn, setMarkIn] = useState(null);
   const [markOut, setMarkOut] = useState(null);
   const [loaded, setLoaded] = useState(false);
+  const [sceneReady, setSceneReady] = useState(false);
   const [solarHour, setSolarHour] = useState(DEFAULT_SOLAR_HOUR);
   const [solarAuto, setSolarAuto] = useState(false);
   const [indexOpen, setIndexOpen] = useState(false);
@@ -67,10 +68,13 @@ export default function App() {
     }
   }, []);
 
-  // Monta o motor Three.js imperativo uma única vez e limpa tudo no unmount.
+  // Monta o motor Three.js imperativo direto na cena de abertura do Thumper e limpa tudo no unmount.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return undefined;
+
+    let cancelled = false;
+    let readyTimer = 0;
 
     const engine = createDuneEngine(container, {
       onSelectSong: (songId) => {
@@ -79,14 +83,22 @@ export default function App() {
       onTimeUpdate: (songId, nextTime, nextMinutes) => {
         setTime(nextTime);
         setSongs((prev) =>
-          prev.map((s) => (s.id === songId && Math.abs(s.minutes - nextMinutes) >= 0.05 ? { ...s, minutes: nextMinutes } : s))
+          prev.map((s) =>
+            s.id === songId && Math.abs(s.minutes - nextMinutes) >= 0.05 ? { ...s, minutes: nextMinutes } : s
+          )
         );
       },
       onSolarHourUpdate: (nextHour) => {
         setSolarHour(nextHour);
       },
       onReady: () => {
-        setTimeout(() => setLoaded(true), 550);
+        if (cancelled) return;
+        setSceneReady(true);
+        readyTimer = setTimeout(() => {
+          if (cancelled) return;
+          setLoaded(true);
+          engine.finishIntro();
+        }, 3900);
       },
     });
 
@@ -95,6 +107,8 @@ export default function App() {
     engine.start();
 
     return () => {
+      cancelled = true;
+      clearTimeout(readyTimer);
       clearTimeout(toastTimerRef.current);
       engine.dispose();
       engineRef.current = null;
@@ -122,7 +136,10 @@ export default function App() {
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (immersed) {
+        if (!loaded) {
+          setLoaded(true);
+          if (engineRef.current) engineRef.current.finishIntro();
+        } else if (immersed) {
           setImmersed(false);
         } else if (selectedId) {
           handleClosePanel();
@@ -131,10 +148,10 @@ export default function App() {
         } else if (engineRef.current) {
           engineRef.current.focusOverview(true);
         }
-      } else if (!typing && (e.key === 'h' || e.key === 'H')) {
+      } else if (loaded && !typing && (e.key === 'h' || e.key === 'H')) {
         e.preventDefault();
         setImmersed((v) => !v);
-      } else if (!typing && e.key === 'Tab') {
+      } else if (loaded && !typing && e.key === 'Tab') {
         e.preventDefault();
         setImmersed(false);
         setIndexOpen((v) => !v);
@@ -142,7 +159,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedId, indexOpen, immersed, handleClosePanel]);
+  }, [loaded, selectedId, indexOpen, immersed, handleClosePanel]);
 
   const registerLabel = useCallback((songId, el) => {
     if (engineRef.current) {
@@ -285,38 +302,39 @@ export default function App() {
 
   return (
     <div ref={containerRef} style={{ position: 'fixed', inset: 0 }}>
-      <LoadingScreen hidden={loaded} />
+      <LoadingScreen sceneReady={sceneReady} hidden={loaded} />
       <Hud
         songCount={songs.length}
         indexOpen={indexOpen}
         immersed={immersed}
+        intro={!loaded}
         onToggleIndex={() => setIndexOpen((v) => !v)}
         onToggleImmerse={() => setImmersed((v) => !v)}
       />
       <SolarControl
         hour={solarHour}
         auto={solarAuto}
-        immersed={immersed}
+        immersed={!loaded || immersed}
         onChangeHour={handleSolarHourChange}
         onToggleAuto={() => setSolarAuto((a) => !a)}
       />
       <TerritoryIndex
         songs={songs}
         selectedId={selectedId}
-        open={!immersed && indexOpen}
+        open={loaded && !immersed && indexOpen}
         onSelectSong={handleSelectSong}
         onClose={() => setIndexOpen(false)}
       />
       <MapLabels
         songs={songs}
         selectedId={selectedId}
-        immersed={immersed}
+        immersed={!loaded || immersed}
         registerLabel={registerLabel}
         onSelectSong={handleSelectSong}
       />
       <SearchDock
         songs={songs}
-        immersed={immersed}
+        immersed={!loaded || immersed}
         onAddSong={handleAddSong}
         onSelectSong={handleSelectSong}
       />

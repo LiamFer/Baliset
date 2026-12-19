@@ -100,7 +100,7 @@ export function SearchDock({ songs, immersed, onAddSong, onSelectSong }) {
           ADICIONAR +
         </button>
       </div>
-      <div id="searchNote">CADA MÚSICA ABRE UM NOVO TERRITÓRIO</div>
+      <div id="searchNote">CADA MÚSICA ABRE UM NOVO TERRITÓRIO EM ARRAKIS</div>
     </div>
   );
 }
