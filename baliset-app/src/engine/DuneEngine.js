@@ -14,6 +14,7 @@ import { makeDuneField, pickBalancedMorphology, spiral } from './dunes.js';
 import { clamp, groundHeight, hash, rand, smoothstep } from './noise.js';
 import { createHarvesterAssets, createHarvesterSystem } from './harvesters.js';
 import { createHeighlinerSystem } from './heighliner.js';
+import { createHorizonEventsSystem } from './horizonEvents.js';
 import { createCarryallFleet } from './carryalls.js';
 import { createDustDevilSystem } from './dustDevils.js';
 import { createOrnithopterAssets, createOrnithopterFleet } from './ornithopters.js';
@@ -54,7 +55,7 @@ export function createDuneEngine(container, callbacks = {}) {
   scene.background = new THREE.Color(PALETTE.wine);
   scene.fog = new THREE.FogExp2(horizon, 0.000068);
 
-  const camera = new THREE.PerspectiveCamera(46, width / height, 0.2, 38000);
+  const camera = new THREE.PerspectiveCamera(46, width / height, 0.6, 38000);
   camera.position.set(0, 150, 310);
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -138,10 +139,20 @@ export function createDuneEngine(container, callbacks = {}) {
   const isRockBlocked = (wx, wz) => terrain.isPointNearMesa(wx, wz, 55);
   const roamingWorm = createSandwormInstance(wormAssets, dustCloudTex, terrain.worldTerrainHeight, null, 4.2, isRockBlocked);
   scene.add(roamingWorm.group);
+  const elderWorm = createSandwormInstance(wormAssets, dustCloudTex, terrain.worldTerrainHeight, null, 7.6, isRockBlocked, {
+    isElder: true,
+    minDist: 10300,
+    maxDist: 11400,
+  });
+  scene.add(elderWorm.group);
+  if (import.meta.env.DEV && typeof window !== 'undefined') {
+    window.__BALISET_DEBUG__ = { camera, controls, elderWorm, roamingWorm };
+  }
 
   const ornithopterAssets = createOrnithopterAssets();
   const ornithopterFleet = createOrnithopterFleet(scene, ornithopterAssets);
   const heighlinerSystem = createHeighlinerSystem(scene);
+  const horizonEvents = createHorizonEventsSystem(scene, terrain.worldTerrainHeight, terrain.getMountains());
   const carryallFleet = createCarryallFleet(scene, worldSeed);
   const yardangSystem = createYardangSystem(scene, worldSeed);
   const dustDevilSystem = createDustDevilSystem(scene, dustCloudTex, worldSeed);
@@ -471,6 +482,7 @@ void main(){
       if (mesasChanged) {
         syncSietches();
         if (roamingWorm.pathHitsRock()) roamingWorm.pickTarget();
+        if (elderWorm.pathHitsRock()) elderWorm.pickTarget();
         for (const os of orderedSongs) {
           if (os.worm && os.worm.pathHitsRock()) os.worm.pickTarget();
         }
@@ -587,6 +599,7 @@ void main(){
       terrain.refreshGround(orderedSongs);
       syncSietches();
       if (roamingWorm.pathHitsRock()) roamingWorm.pickTarget();
+      if (elderWorm.pathHitsRock()) elderWorm.pickTarget();
       orderedSongs.forEach((es) => {
         if (es.mastered && !es.outpost) {
           es.outpost = createFremenOutpost(outpostAssets, es, terrain.worldTerrainHeight);
@@ -879,6 +892,27 @@ void main(){
         if (camera.position.distanceTo(fly.position) < 0.35) fly = null;
       }
       controls.update();
+
+      // Mantém alvo e câmera dentro do último círculo externo de montanhas (permite cruzar o primeiro anel, barra sair do mapa)
+      const maxTargetR = 11400;
+      const tr = Math.hypot(controls.target.x, controls.target.z);
+      if (tr > maxTargetR) {
+        const s = maxTargetR / tr;
+        controls.target.x *= s;
+        controls.target.z *= s;
+      }
+      controls.target.y = Math.max(-20, Math.min(950, controls.target.y));
+
+      const maxCamR = 12600;
+      const cr = Math.hypot(camera.position.x, camera.position.z);
+      if (cr > maxCamR) {
+        const s = maxCamR / cr;
+        camera.position.x *= s;
+        camera.position.z *= s;
+      }
+      const floorCamY = terrain.worldTerrainHeight(camera.position.x, camera.position.z) + 4.5;
+      if (camera.position.y < floorCamY) camera.position.y = floorCamY;
+      if (camera.position.y > 2400) camera.position.y = 2400;
     }
     camera.updateMatrixWorld();
     _projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -1157,10 +1191,12 @@ void main(){
         slots[wi * 2 + 1].copy(sw.craterB);
       }
     }
+    updateSandworm(wormAssets, elderWorm, dt, elapsed, camera, _frustum, sunTargetSnapped, SHADOW_SPAN);
 
     harvesterSystem.update(dt, elapsed, activeWorms, terrain.worldTerrainHeight, solarState.nightFactor);
     ornithopterFleet.update(elapsed, sunTargetSnapped, SHADOW_SPAN, terrain.worldTerrainHeight);
     heighlinerSystem.update(dt, elapsed, solarState.nightFactor, camera);
+    horizonEvents.update(dt, elapsed, camera, solarState.nightFactor);
     carryallFleet.update(dt, elapsed, {
       worldTerrainHeight: terrain.worldTerrainHeight,
       mesas: terrain.getMesas(),
@@ -1219,11 +1255,13 @@ void main(){
       clearGroup(sietchGroups.pop(), scene);
     }
     clearGroup(roamingWorm.group, scene);
+    clearGroup(elderWorm.group, scene);
     if (heroThumper) clearGroup(heroThumper.root, scene);
     ornithopterFleet.dispose();
     ornithopterAssets.dispose();
     carryallFleet.dispose();
     heighlinerSystem.dispose();
+    horizonEvents.dispose();
     yardangSystem.dispose();
     dustDevilSystem.dispose();
     harvesterSystem.dispose();
@@ -1244,6 +1282,9 @@ void main(){
 
     controls.dispose();
     renderer.dispose();
+    if (import.meta.env.DEV && typeof window !== 'undefined' && window.__BALISET_DEBUG__?.elderWorm === elderWorm) {
+      delete window.__BALISET_DEBUG__;
+    }
     if (renderer.domElement.parentNode === container) {
       container.removeChild(renderer.domElement);
     }

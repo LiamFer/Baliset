@@ -304,17 +304,18 @@ void main() {
     foldStartWallMs = 0;
   }
 
-  // Minúsculas fragatas saindo de dentro da boca negra estanque
+  // Minúsculas fragatas saindo da boca + 3 naves de desembarque descendo da órbita para trás da Shield Wall
   const r = rand(4207);
-  const shuttleCount = 5;
+  const shuttleCount = 8;
   const shuttlePos = new Float32Array(shuttleCount * 3);
   const shuttleGeo = new THREE.BufferGeometry();
   shuttleGeo.setAttribute('position', new THREE.BufferAttribute(shuttlePos, 3));
   const shuttleMeta = Array.from({ length: shuttleCount }, (_, i) => ({
-    phase: i / shuttleCount + r() * 0.15,
+    isDrop: i >= 5,
+    phase: i < 5 ? i / 5 + r() * 0.15 : (i - 5) / 3 + r() * 0.2,
     yOff: (r() - 0.5) * RAD_Y * 0.75,
     zOff: (r() - 0.5) * RAD_Z * 0.75,
-    speed: 0.024 + r() * 0.015,
+    speed: i < 5 ? 0.024 + r() * 0.015 : 0.032 + r() * 0.012,
   }));
   const shuttlePts = new THREE.Points(shuttleGeo, shuttleMat);
   shuttlePts.frustumCulled = false;
@@ -366,9 +367,16 @@ void main() {
       for (let i = 0; i < shuttleMeta.length; i++) {
         const sh = shuttleMeta[i];
         const t = (elapsed * sh.speed + sh.phase) % 1;
-        shuttlePos[i * 3] = LENGTH * 0.36 + t * 1850;
-        shuttlePos[i * 3 + 1] = sh.yOff * (1 + t * 0.65) - t * 140;
-        shuttlePos[i * 3 + 2] = sh.zOff * (1 + t * 0.65);
+        if (sh.isDrop) {
+          // Nave de desembarque descendo em arco diagonal rumo às cidades atrás da cordilheira
+          shuttlePos[i * 3] = LENGTH * 0.34 + t * 2200;
+          shuttlePos[i * 3 + 1] = sh.yOff * 0.6 - Math.pow(t, 1.35) * 2650;
+          shuttlePos[i * 3 + 2] = sh.zOff + t * 2400;
+        } else {
+          shuttlePos[i * 3] = LENGTH * 0.36 + t * 1850;
+          shuttlePos[i * 3 + 1] = sh.yOff * (1 + t * 0.65) - t * 140;
+          shuttlePos[i * 3 + 2] = sh.zOff * (1 + t * 0.65);
+        }
       }
       shuttleGeo.attributes.position.needsUpdate = true;
     }

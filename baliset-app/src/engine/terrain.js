@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { DUNE_TYPES, FIELD_BUCKET, GRID_MAX, GRID_MIN, SHADOW_SPAN, TILE_COARSE, TILE_HI, TILE_MID } from './constants.js';
 import { makeDuneField } from './dunes.js';
 import { computeRockyMesas } from './mesas.js';
-import { clamp, groundHeight, noise2, rand, ridgedNoise, smoothstep } from './noise.js';
+import { clamp, groundHeight, mix, noise2, rand, ridgedNoise, smoothstep } from './noise.js';
 
-// Paleta obrigatória de Arrakis: #F2A81D, #F28E13, #F27B13, #BF491F, #591616.
+// Paleta obrigatÃ³ria de Arrakis: #F2A81D, #F28E13, #F27B13, #BF491F, #591616.
 const groundShade = new THREE.Color(0x591616);
 const groundBase = new THREE.Color(0xBF491F);
 const groundSun = new THREE.Color(0xF27B13);
@@ -130,26 +130,167 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
   scene.add(terrainGroup);
   const terrainChunks = new Map();
 
-  // Extensão externa infinita
-  const outerGeo = new THREE.RingGeometry(10020, 29500, 128, 8);
-  outerGeo.rotateX(-Math.PI / 2);
-  const op = outerGeo.attributes.position;
-  const oc = new Float32Array(op.count * 3);
-  const od = new Float32Array(op.count * 4);
-  for (let i = 0; i < op.count; i++) {
-    const x = op.getX(i);
-    const z = op.getZ(i);
-    const y = groundHeight(x, z);
-    op.setY(i, y);
-    terrainColorInto(x, z, 0, oc, i * 3);
+  // Cinturão montanhoso externo CIRCULAR (independe da grade quadrada): mesma função alimenta chunks internos e setores externos
+  function outerBeltEval(x, z, outRock = null) {
+    const r = Math.hypot(x, z);
+    if (r <= 10380 || r >= 27400) {
+      if (outRock) outRock.value = 0;
+      return 0;
+    }
+    const theta = Math.atan2(z, x);
+    const rBlend = smoothstep(10400, 11900, r) * (1 - smoothstep(25600, 27350, r));
+    if (rBlend <= 0.0005) {
+      if (outRock) outRock.value = 0;
+      return 0;
+    }
+
+    // Dunas suaves de transição no vale externo antes das grandes cadeias
+    const nSwell = noise2(x * 0.00018, z * 0.00018, 1501) * 0.5 + 0.5;
+    const swell = (22 + nSwell * 54) * rBlend;
+
+    // Coordenadas distorcidas por domínio para cristas orgânicas (sem eixos retos)
+    const wx = x + noise2(x * 0.00014, z * 0.00014, 4411) * 1450;
+    const wz = z + noise2(x * 0.00014, z * 0.00014, 4447) * 1450;
+    const r1 = ridgedNoise(wx * 0.00026, wz * 0.00026, 4501);
+    const r2 = ridgedNoise(wx * 0.00058, wz * 0.00058, 4549);
+    const broadMod = 0.54 + 0.46 * (noise2(wx * 0.00018, wz * 0.00018, 4603) * 0.5 + 0.5);
+
+    // Contrafortes médio-externos com raio ondulado (deixa um vale arenoso entre o anel interno e eles)
+    const rMidCenter = 14600 + Math.sin(theta * 5.0 + 0.6) * 850 + noise2(Math.cos(theta) * 2.1, Math.sin(theta) * 2.1, 4651) * 600;
+    const midBand = Math.exp(-Math.pow((r - rMidCenter) / 2350, 2)) * (0.42 + 0.58 * Math.pow(r1, 1.02));
+    const midH = midBand * 980 * broadMod;
+
+    // Muralha colossal contínua de 360° no horizonte final
+    const rWallCenter = 20200 + Math.sin(theta * 3.0 - 0.8) * 1350 + Math.cos(theta * 6.0) * 650;
+    const wallEnvelope = Math.exp(-Math.pow((r - rWallCenter) / 4800, 2));
+    const continuousSpine = 0.48 + 0.52 * (Math.pow(r1, 0.96) * 0.68 + Math.pow(r2, 1.04) * 0.32);
+    const mesaShoulder = smoothstep(0.32, 0.78, r1) * 0.22;
+    const wallH = wallEnvelope * (continuousSpine + mesaShoulder) * 1480 * (0.68 + 0.32 * broadMod);
+
+    const mountRaw = Math.max(midH, wallH) * rBlend;
+    const lift = Math.max(swell, mountRaw);
+    if (outRock) outRock.value = clamp(smoothstep(75, 290, mountRaw), 0, 1);
+    return lift;
   }
-  outerGeo.setAttribute('color', new THREE.BufferAttribute(oc, 3));
-  outerGeo.setAttribute('aTerrainData', new THREE.BufferAttribute(od, 4));
-  outerGeo.computeVertexNormals();
-  const outerMesh = new THREE.Mesh(outerGeo, desertMaterial);
-  outerMesh.receiveShadow = true;
-  outerMesh.frustumCulled = false;
-  scene.add(outerMesh);
+
+  function squareBorderR(theta) {
+    const cx = Math.abs(Math.cos(theta));
+    const cz = Math.abs(Math.sin(theta));
+    return 10080 / Math.max(cx, cz, 0.0001);
+  }
+
+  const _outerRock = { value: 0 };
+  const outerSectors = [];
+
+  // Setores externos construídos DEPOIS das cordilheiras: amostram exatamente a mesma altura/rocha que os chunks
+  // (montanhas internas + cinturão), então não há corte quadrado nem mudança de textura na borda da grade.
+  function buildOuterSectors() {
+    const mountainStatic = mountainFields.map((mt) => ({ mt, b: boundsForField(mt.field, mt.x, mt.z) }));
+    const beltRock = { value: 0 };
+    const info = { lift: 0, rock: 0 };
+    const staticInfo = (x, z) => {
+      const base = groundHeight(x, z);
+      let lift = 0;
+      let rock = 0;
+      for (let i = 0; i < mountainStatic.length; i++) {
+        const { mt, b } = mountainStatic[i];
+        if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
+        const c = mt.field(x - mt.x, z - mt.z) - base;
+        if (c > lift) {
+          lift = c;
+          rock = smoothstep(35, 130, c);
+        }
+      }
+      const bl = outerBeltEval(x, z, beltRock);
+      if (bl > lift) {
+        lift = bl;
+        rock = beltRock.value;
+      }
+      info.lift = lift;
+      info.rock = rock;
+      return base + lift;
+    };
+
+    const SECTORS = 16;
+    const SEG_A = 56;
+    const SEG_R = 62;
+    const COLS = SEG_A + 1;
+    const ROWS = SEG_R + 1;
+    const indices = [];
+    for (let ir = 0; ir < SEG_R; ir++) {
+      for (let ia = 0; ia < SEG_A; ia++) {
+        const a = ir * COLS + ia;
+        const b = a + 1;
+        const c = a + COLS;
+        const d = c + 1;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+    const rOutMax = 27350;
+    const eps = 40;
+
+    for (let s = 0; s < SECTORS; s++) {
+      const th0 = (s / SECTORS) * Math.PI * 2;
+      const th1 = ((s + 1) / SECTORS) * Math.PI * 2;
+      const vCount = COLS * ROWS;
+      const mPos = new Float32Array(vCount * 3);
+      const mNorm = new Float32Array(vCount * 3);
+      const mCol = new Float32Array(vCount * 3);
+      const mData = new Float32Array(vCount * 4);
+
+      for (let ir = 0; ir < ROWS; ir++) {
+        const fr = ir === 0 ? 0 : (ir - 1) / (SEG_R - 1);
+        for (let ia = 0; ia < COLS; ia++) {
+          const theta = mix(th0, th1, ia / SEG_A);
+          const ca = Math.cos(theta);
+          const sa = Math.sin(theta);
+          const rEdge = squareBorderR(theta);
+          // Linha 0 = saia vertical exatamente na borda da grade (sem sobreposição coplanar = sem z-fighting)
+          const r = mix(rEdge, rOutMax, Math.pow(fr, 1.05));
+          const wx = ca * r;
+          const wz = sa * r;
+
+          const ySurf = staticInfo(wx, wz);
+          const lift = info.lift;
+          const rock = info.rock;
+          const y = ir === 0 ? ySurf - 60 : ySurf;
+
+          const dYdx = (staticInfo(wx + eps, wz) - staticInfo(wx - eps, wz)) / (eps * 2);
+          const dYdz = (staticInfo(wx, wz + eps) - staticInfo(wx, wz - eps)) / (eps * 2);
+          const nLen = Math.hypot(dYdx, 1, dYdz) || 1;
+
+          const k = ir * COLS + ia;
+          mPos[k * 3] = wx;
+          mPos[k * 3 + 1] = y;
+          mPos[k * 3 + 2] = wz;
+          mNorm[k * 3] = -dYdx / nLen;
+          mNorm[k * 3 + 1] = 1 / nLen;
+          mNorm[k * 3 + 2] = -dYdz / nLen;
+          // Mesmo layout/cor de buildChunk: .x = lift, .y = disturb, .z = rock, .w = spice
+          terrainColorInto(wx, wz, lift * (1 - rock), mCol, k * 3);
+          mData[k * 4] = lift;
+          mData[k * 4 + 1] = 0;
+          mData[k * 4 + 2] = rock;
+          mData[k * 4 + 3] = 0;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(mPos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(mNorm, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(mCol, 3));
+      geo.setAttribute('aTerrainData', new THREE.BufferAttribute(mData, 4));
+      geo.setIndex(indices);
+      geo.computeBoundingSphere();
+
+      const mesh = new THREE.Mesh(geo, desertMaterial);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = true;
+      scene.add(mesh);
+      outerSectors.push({ mesh, geo });
+    }
+  }
 
   const decorFields = [];
   const mountainFields = [];
@@ -162,7 +303,7 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
   let introDune = null;
   let staticIndexed = false;
 
-  // Dunas distantes espalhadas por toda a planície vasta (r = 950..5200)
+  // Dunas distantes espalhadas por toda a planÃ­cie vasta (r = 950..5200)
   {
     const decorBaseSeed = worldSeed && Number(worldSeed) > 0 ? (Number(worldSeed) >>> 0) + 404 : 404;
     const r = rand(decorBaseSeed);
@@ -179,10 +320,11 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
     }
   }
 
-  // Cordilheiras distantes (estilo Shield Wall)
+  // Cordilheiras distantes (estilo Shield Wall) fechando os 360Â° em mÃºltiplas camadas de profundidade
   {
     const random = rand(82519);
     const ranges = [
+      // Anel primÃ¡rio frontal (Shield Wall & maciÃ§os principais)
       { angle: -2.35, radius: 5650, length: 4200, depth: 2150, height: 640 },
       { angle: -1.52, radius: 6850, length: 4800, depth: 2450, height: 760 },
       { angle: -0.78, radius: 5900, length: 3600, depth: 1950, height: 540 },
@@ -190,15 +332,29 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
       { angle: 0.95, radius: 5400, length: 3300, depth: 1800, height: 490 },
       { angle: 1.82, radius: 6950, length: 4500, depth: 2400, height: 720 },
       { angle: 2.68, radius: 6150, length: 3900, depth: 2050, height: 580 },
+      // Anel externo alto (segunda camada na nÃ©voa do horizonte)
       { angle: -2.95, radius: 8450, length: 5200, depth: 2600, height: 810 },
+      { angle: -1.94, radius: 8700, length: 4800, depth: 2400, height: 680 },
+      { angle: -1.14, radius: 8550, length: 4600, depth: 2300, height: 640 },
       { angle: -0.25, radius: 8900, length: 5000, depth: 2500, height: 740 },
+      { angle: 0.56, radius: 8650, length: 4700, depth: 2350, height: 660 },
+      { angle: 1.38, radius: 8750, length: 4900, depth: 2450, height: 700 },
       { angle: 2.15, radius: 8600, length: 4800, depth: 2400, height: 710 },
+      { angle: 3.04, radius: 8500, length: 4600, depth: 2300, height: 650 },
+      // Serras baixas intermediÃ¡rias preenchendo os vÃ£os entre os maciÃ§os (0 draw calls extras)
+      { angle: -2.65, radius: 6600, length: 3500, depth: 1750, height: 290 },
+      { angle: -1.15, radius: 6500, length: 3400, depth: 1700, height: 310 },
+      { angle: -0.38, radius: 6400, length: 3600, depth: 1800, height: 270 },
+      { angle: 0.52, radius: 6700, length: 3500, depth: 1750, height: 320 },
+      { angle: 1.38, radius: 6450, length: 3400, depth: 1700, height: 280 },
+      { angle: 2.25, radius: 6650, length: 3500, depth: 1750, height: 300 },
     ];
     let seed = 1200;
     for (const rg of ranges) {
       createMountainMassif(seed++, rg.angle + (random() - 0.5) * 0.08, rg.radius, rg.length, rg.depth, rg.height, mountainFields);
     }
   }
+  buildOuterSectors();
 
   function rebuildFieldIndex(songs) {
     if (!staticIndexed) {
@@ -214,7 +370,7 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
       }
     }
 
-    // Reposiciona mesas rochosas dinamicamente fora do raio das músicas e das cordilheiras.
+    // Reposiciona mesas rochosas dinamicamente fora do raio das mÃºsicas e das cordilheiras.
     const nextMesas = computeRockyMesas(songs, mountainFields, rockyMesas, worldSeed);
     const mesasChanged =
       nextMesas.length !== rockyMesas.length ||
@@ -224,7 +380,7 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
       rockyMesas = nextMesas;
     }
 
-    // Filtra dunas decorativas distantes para nunca invadirem músicas ou mesas rochosas.
+    // Filtra dunas decorativas distantes para nunca invadirem mÃºsicas ou mesas rochosas.
     envBuckets.clear();
     introDune = null;
     let bestIntroH = -1;
@@ -346,6 +502,14 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
     };
     evalEnvList(envBuckets.get(key));
     evalEnvList(mountainBuckets.get(key));
+
+    const outerLift = outerBeltEval(x, z, _outerRock);
+    if (outerLift > lift) {
+      lift = outerLift;
+      disturb = 0;
+      spice = 0;
+      rock = _outerRock.value;
+    }
 
     const clift = lift > 0 ? lift : 0;
     out.y = base + clift;
@@ -709,8 +873,11 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
     }
     terrainChunks.clear();
     scene.remove(terrainGroup);
-    scene.remove(outerMesh);
-    outerGeo.dispose();
+    for (const s of outerSectors) {
+      scene.remove(s.mesh);
+      s.geo.dispose();
+    }
+    outerSectors.length = 0;
     mountainBuckets.clear();
     envBuckets.clear();
     songBuckets.clear();
@@ -732,13 +899,14 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
         return ch.mesh;
       }
     }
-    return outerMesh;
+    return outerSectors[0]?.mesh || null;
   }
 
   return {
     terrainGroup,
     isStaticIndexed: () => staticIndexed,
     getMesas: () => rockyMesas,
+    getMountains: () => mountainFields,
     getIntroDune: () => introDune,
     getDecorDunes: () => decorFields,
     getChunkMeshAt,
