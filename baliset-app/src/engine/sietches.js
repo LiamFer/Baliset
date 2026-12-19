@@ -121,6 +121,9 @@ export function createSietchAssets() {
     wtHoodGeo,
     wtFinGeo,
     bastionGeo,
+    setNightFactor(nightFactor = 0, elapsed = 0) {
+      amberSlitMat.emissiveIntensity = 0.78 + nightFactor * 2.5 + Math.sin(elapsed * 2.1) * 0.14;
+    },
     dispose() {
       [stoneDark, stoneMid, metalTrim, recessMat, amberSlitMat].forEach((m) => m.dispose());
       [

@@ -13,6 +13,9 @@ import {
 import { makeDuneField, pickBalancedMorphology, spiral } from './dunes.js';
 import { clamp, groundHeight, hash, rand, smoothstep } from './noise.js';
 import { createHarvesterAssets, createHarvesterSystem } from './harvesters.js';
+import { createHeighlinerSystem } from './heighliner.js';
+import { createCarryallFleet } from './carryalls.js';
+import { createDustDevilSystem } from './dustDevils.js';
 import { createOrnithopterAssets, createOrnithopterFleet } from './ornithopters.js';
 import {
   clearGroup,
@@ -28,6 +31,7 @@ import { createSietchAssets, createSietchForMesa } from './sietches.js';
 import { createSolarState, DEFAULT_SOLAR_HOUR, evaluateSolarState } from './solar.js';
 import { createTerrainSystem } from './terrain.js';
 import { createSandwormInstance, createWormAssets, updateSandworm } from './worms.js';
+import { createYardangSystem } from './yardangs.js';
 
 export function createDuneEngine(container, callbacks = {}) {
   const width = container.clientWidth || window.innerWidth;
@@ -137,6 +141,10 @@ export function createDuneEngine(container, callbacks = {}) {
 
   const ornithopterAssets = createOrnithopterAssets();
   const ornithopterFleet = createOrnithopterFleet(scene, ornithopterAssets);
+  const heighlinerSystem = createHeighlinerSystem(scene);
+  const carryallFleet = createCarryallFleet(scene, worldSeed);
+  const yardangSystem = createYardangSystem(scene, worldSeed);
+  const dustDevilSystem = createDustDevilSystem(scene, dustCloudTex, worldSeed);
 
   // Sistema global de plumas de areia sopradas pelo vento a partir das cristas reais
   const windPos = new Float32Array(WIND_COUNT * 3);
@@ -327,6 +335,7 @@ void main(){
     if (!bestSpot) {
       introActive = false;
       focusOverview(false);
+      heighlinerSystem.triggerFoldArrival();
       return;
     }
 
@@ -393,6 +402,7 @@ void main(){
     controls.update();
     setShadowFrustumSpan(SHADOW_SPAN);
     focusOverview(true);
+    heighlinerSystem.triggerFoldArrival();
   }
 
   function syncSietches() {
@@ -482,6 +492,7 @@ void main(){
       routeSystem.sync(orderedSongs, terrain.getMesas(), terrain.sampleTerrainInfo, terrain.worldTerrainHeight);
       harvesterSystem.sync(orderedSongs, routeSystem.getRoutes(), terrain.getMesas());
       ornithopterFleet.sync(orderedSongs, harvesterSystem.getEscortTargets());
+      yardangSystem.sync(orderedSongs, terrain.getMesas(), terrain.worldTerrainHeight, terrain.getIntroDune());
     } else {
       s.outpost = null;
       s.spiceMist = null;
@@ -591,6 +602,7 @@ void main(){
       routeSystem.sync(orderedSongs, terrain.getMesas(), terrain.sampleTerrainInfo, terrain.worldTerrainHeight);
       harvesterSystem.sync(orderedSongs, routeSystem.getRoutes(), terrain.getMesas());
       ornithopterFleet.sync(orderedSongs, harvesterSystem.getEscortTargets());
+      yardangSystem.sync(orderedSongs, terrain.getMesas(), terrain.worldTerrainHeight, terrain.getIntroDune());
       if (!windInitialized) {
         windInitialized = true;
         for (let i = 0; i < WIND_COUNT; i++) spawnWindParticle(i, true);
@@ -620,6 +632,7 @@ void main(){
         routeSystem.sync(orderedSongs, terrain.getMesas(), terrain.sampleTerrainInfo, terrain.worldTerrainHeight);
         harvesterSystem.sync(orderedSongs, routeSystem.getRoutes(), terrain.getMesas());
         ornithopterFleet.sync(orderedSongs, harvesterSystem.getEscortTargets());
+        yardangSystem.sync(orderedSongs, terrain.getMesas(), terrain.worldTerrainHeight, terrain.getIntroDune());
       }
     }
   }
@@ -634,7 +647,7 @@ void main(){
 
   function overviewPose() {
     if (!orderedSongs.length) {
-      return { position: new THREE.Vector3(0, 520, 760), target: new THREE.Vector3(0, 0, 0) };
+      return { position: new THREE.Vector3(0, 275, 760), target: new THREE.Vector3(0, 125, -240) };
     }
     let minX = Infinity,
       maxX = -Infinity,
@@ -1146,7 +1159,18 @@ void main(){
     }
 
     harvesterSystem.update(dt, elapsed, activeWorms, terrain.worldTerrainHeight, solarState.nightFactor);
-    ornithopterFleet.update(elapsed, sunTargetSnapped, SHADOW_SPAN);
+    ornithopterFleet.update(elapsed, sunTargetSnapped, SHADOW_SPAN, terrain.worldTerrainHeight);
+    heighlinerSystem.update(dt, elapsed, solarState.nightFactor, camera);
+    carryallFleet.update(dt, elapsed, {
+      worldTerrainHeight: terrain.worldTerrainHeight,
+      mesas: terrain.getMesas(),
+      harvesters: harvesterSystem.getEscortTargets(),
+      sunTargetSnapped,
+      shadowSpan: SHADOW_SPAN,
+      nightFactor: solarState.nightFactor,
+    });
+    dustDevilSystem.update(elapsed, terrain.worldTerrainHeight, orderedSongs, terrain.getMesas());
+    sietchAssets.setNightFactor(solarState.nightFactor, elapsed);
 
     // Micro-tremor sísmico na câmera sincronizado ao impacto do Thumper na abertura
     let shakeY = 0;
@@ -1198,6 +1222,10 @@ void main(){
     if (heroThumper) clearGroup(heroThumper.root, scene);
     ornithopterFleet.dispose();
     ornithopterAssets.dispose();
+    carryallFleet.dispose();
+    heighlinerSystem.dispose();
+    yardangSystem.dispose();
+    dustDevilSystem.dispose();
     harvesterSystem.dispose();
     harvesterAssets.dispose();
     wormAssets.dispose();

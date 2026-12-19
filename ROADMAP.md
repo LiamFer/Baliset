@@ -19,49 +19,40 @@ Documento vivo com o plano consolidado do **BALISET** (*Guitar & Riff Studio* + 
 
 ## Fase 1 — Entrada YouTube, Letras de Banda & Ritmo (Frontend)
 
-- **Entrada por URL do YouTube (`SearchDock`):**
-  - Detecção automática de URL do YouTube com busca via **oEmbed**, limpeza básica de título e preenchimento de `Título` e `Artista` editáveis antes de criar a duna.
+- **Entrada por URL do YouTube (`SearchDock`):** detecção automática com **oEmbed**, limpeza básica de título e campos editáveis antes de criar a duna.
 - **Painel da Duna Enxuto por Abas (`SongPanel`):**
-  - **Topo fixo:** Título, Artista, botão animado **`GO LIVE`** (preparado para a Fase 3), timeline interativa com navegação por setas (`←/→`), tooltip de tempo, botões `-5s / -1s / +1s / +5s`, `#play` para faixa inteira + `▶ / Ⅱ` individual por trecho e velocidades `50% / 75% / 100%`.
+  - **Topo fixo:** Título, Artista, botão **`GO LIVE`**, timeline interativa (`←/→`, tooltip, `-5s / -1s / +1s / +5s`), `#play` (música inteira) + `▶ / Ⅱ` individual por trecho e `50% / 75% / 100%`.
   - **Aba `TRECHOS`:** lista de trechos salvos com play individual e criação recolhida (`+ Novo trecho`).
-  - **Aba `RITMO`:** Metrônomo Web Audio (`BPM` + `Tap Tempo`) sincronizado com os *Thumpers* 3D, **Count-in** (4 batidas) e **Speed Trainer** (`+5%`).
-  - **Aba `LETRA`:** busca automática de LRC na **LRCLIB**, botão geométrico estilo Duna de **Search again**, seletor de versões retornadas, cadastro de **vocalistas com cores**, marcação por clique em cada linha e Modo Palco em prévia local.
+  - **Aba `RITMO`:** Metrônomo Web Audio (`BPM` + `Tap Tempo`) sincronizado com os *Thumpers* 3D, **Count-in** e **Speed Trainer**.
+  - **Aba `LETRA`:** busca automática na **LRCLIB** (incluindo estimativa automática de duração da faixa), **Search again**, versões LRC, cores por vocalista e prévia do Modo Palco.
 
 ---
 
 ## Fase 2 — Monorepo, Autenticação JWT, PostgreSQL & Estudo Real (`baliset-app` + `baliset-server`)
 
-- **Monorepo Organizado:** `baliset-app/` (React + Vite) + `baliset-server/` (Spring Boot 3, Java 21, Lombok) + `docker-compose.yml` (PostgreSQL).
+- **Monorepo Organizado:** `baliset-app/` + `baliset-server/` (Spring Boot 3, Java 21, Lombok) + `docker-compose.yml` (PostgreSQL).
 - **Segurança & Persistência (`Spring Security JWT` + `JPA/Hibernate` + `Flyway`):**
-  - Rotas dedicadas no frontend: `/login` (preparado para futura Landing Page em `/`) e `/app` protegido por JWT.
-  - Conta nova inicia com deserto zerado e **`world_seed` única por usuário**, gerando posições determinísticas exclusivas para as 4 Sietches/mesas rochosas.
-  - Persistência completa de músicas (incluindo `morphology`, `pos_x`, `pos_z`, `dune_seed`), trechos (`passages`) e letra + divisão colorida por vocalista (`song_lyrics` em `JSONB`).
-- **Contabilização Real de Estudo (Server-Clock, sem jobs):**
-  - Sessões `start / ping / stop` controladas pelo relógio do PostgreSQL/Spring (anti-spam/anti-forjamento), acumulando `practiced_seconds` reais e atualizando `last_practiced_at` com cálculo dinâmico de `ago`.
+  - Rotas dedicadas: `/login` (com espaço livre para futura Landing Page em `/`) e `/app` protegido por JWT.
+  - Conta nova inicia zerada com **`world_seed` única por usuário** gerando Sietches determinísticas exclusivas.
+  - Persistência de músicas (`morphology`, `pos_x`, `pos_z`, `dune_seed`, `duration_sec`, `bpm`), trechos (`passages`) e `song_lyrics` (`JSONB`).
+- **Contabilização Real de Estudo (Server-Clock, sem jobs):** sessões `start / ping / stop` calculadas pelo servidor e `ago` dinâmico via `last_practiced_at`.
 
 ---
 
-## Fase 3 — Salas Ao Vivo (`GO LIVE` via WebSocket/STOMP) + Modo Palco Mobile
+## Fase 3 — Fila Assíncrona (Queue) + Worker Python + MinIO/R2 + Mixer Web Audio
+
+1. **Storage S3-Compatível:** `MinIO` local no `docker-compose.yml` (mesma SDK S3 pronta para trocar por **Cloudflare R2** em produção via `.env`).
+2. **Spring Boot** enfileira `AudioJob` (`PENDING`) no **RabbitMQ / Redis Streams**.
+3. **Worker Python:**
+   - **`yt-dlp` / `ffprobe`:** baixa o áudio da URL do YouTube e extrai duração real exata.
+   - **Demucs (`htdemucs_6s`):** separa em stems (`vocals`, `guitar`, `bass`, `drums`, `other`) em MP3/OGG e envia ao bucket S3/MinIO.
+   - **BPM real (`librosa` no stem `drums`):** calcula o BPM limpo da bateria.
+   - **WhisperX / `stable-ts` no stem `vocals`:** gera timestamps automáticos quando não houver LRC na LRCLIB.
+4. **Mixer de Stems no Frontend (`AudioContext` + `GainNode`):** Mute (`M`), Solo (`S`) e volume por instrumento (`Voz`, `Guitarra`, `Baixo`, `Bateria`) com slow-down (`50%–100%`) mantendo o pitch.
+
+---
+
+## Fase 4 — Salas Ao Vivo (`GO LIVE` via WebSocket/STOMP) + Palco Mobile (PWA)
 
 - Host gera código / QR Code da sessão ao clicar em `GO LIVE`.
-- Celulares da banda entram via `/live/:roomCode` direto pelo navegador (sem Three.js pesado) e recebem `play / pause / seek / speed / trecho / música` sincronizados em tempo real, destacando em alto contraste a vez do vocalista conectado.
-
----
-
-## Fase 4 — Fila Assíncrona (Queue) + Worker Python + IA de Áudio
-
-1. **Spring Boot** enfileira `AudioJob` (`PENDING`) no **RabbitMQ / Redis Streams**.
-2. **Worker Python:**
-   - **`yt-dlp`:** baixa o áudio da URL do YouTube e extrai duração real.
-   - **Demucs (`htdemucs_6s`):** separa em stems (`vocals`, `guitar`, `bass`, `drums`, `other`) e envia para Storage (S3 / R2).
-   - **BPM real (`librosa` no stem `drums`):** calcula o BPM limpo da bateria.
-   - **WhisperX / `stable-ts` no stem `vocals`:** gera timestamps automáticos linha a linha quando não houver LRC na LRCLIB (incluindo músicas autorais).
-   - **LLM leve (opcional):** sugere divisão de seções entre os vocalistas da banda.
-3. Worker marca `READY` e notifica o frontend via WebSocket/SSE.
-
----
-
-## Fase 5 — Mixer Web Audio & Palco Mobile (PWA)
-
-- **Mixer de Stems no Frontend (`AudioContext` + `GainNode`):** Mute (`M`), Solo (`S`) e volume por instrumento (`Voz`, `Guitarra`, `Baixo`, `Bateria`) com slow-down (`50%–100%`) mantendo o pitch.
-- **PWA / Mobile Palco:** layout mobile-first para ensaio e show com cache offline da setlist e letras.
+- Celulares da banda entram via `/live/:roomCode` direto pelo navegador (sem Three.js pesado) e recebem `play / pause / seek / speed / trecho / música` sincronizados em tempo real, destacando a vez do vocalista conectado + cache offline PWA para setlist e letras.

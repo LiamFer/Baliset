@@ -287,7 +287,27 @@ function evalOrnithopterPos(th, t, out) {
     return out.set(h.worldPos.x + lx, alt, h.worldPos.z + lz);
   }
   if (th.mode === 'patrol') {
+    if (th.mode === 'squadron') {
     const a = t * th.orbitSpeed + th.seed;
+    const lx = Math.cos(a) * th.radX + Math.sin(a * 2.0) * 140;
+    const lz = Math.sin(a) * th.radZ;
+    // Calcula vetor tangente simples para posicionar ala esquerda/direita em formação V
+    const aNext = a + 0.02;
+    const nx = Math.cos(aNext) * th.radX + Math.sin(aNext * 2.0) * 140 - lx;
+    const nz = Math.sin(aNext) * th.radZ - lz;
+    const invLen = 1 / (Math.hypot(nx, nz) || 1);
+    const fx = nx * invLen;
+    const fz = nz * invLen;
+    const rx = -fz;
+    const rz = fx;
+    const wingOff = th.wingOffset || [0, 0, 0];
+    return out.set(
+      lx + rx * wingOff[0] + fx * wingOff[2],
+      th.altBase + wingOff[1] + Math.sin(a * 2.5) * 6.0,
+      lz + rz * wingOff[0] + fz * wingOff[2]
+    );
+  }
+  const a = t * th.orbitSpeed + th.seed;
     const s = th.song;
     const rx = s.R * th.orbitMul;
     const rz = s.R * th.orbitMul * 0.76;
@@ -296,6 +316,26 @@ function evalOrnithopterPos(th, t, out) {
     const cs = Math.cos(th.orbitTilt);
     const sn = Math.sin(th.orbitTilt);
     return out.set(s.x + lx * cs - lz * sn, th.altBase + Math.sin(a * 2.0) * 5.5, s.z + lx * sn + lz * cs);
+  }
+  if (th.mode === 'squadron') {
+    const a = t * th.orbitSpeed + th.seed;
+    const lx = Math.cos(a) * th.radX + Math.sin(a * 2.0) * 140;
+    const lz = Math.sin(a) * th.radZ;
+    // Calcula vetor tangente simples para posicionar ala esquerda/direita em formação V
+    const aNext = a + 0.02;
+    const nx = Math.cos(aNext) * th.radX + Math.sin(aNext * 2.0) * 140 - lx;
+    const nz = Math.sin(aNext) * th.radZ - lz;
+    const invLen = 1 / (Math.hypot(nx, nz) || 1);
+    const fx = nx * invLen;
+    const fz = nz * invLen;
+    const rx = -fz;
+    const rz = fx;
+    const wingOff = th.wingOffset || [0, 0, 0];
+    return out.set(
+      lx + rx * wingOff[0] + fx * wingOff[2],
+      th.altBase + wingOff[1] + Math.sin(a * 2.5) * 6.0,
+      lz + rz * wingOff[0] + fz * wingOff[2]
+    );
   }
   const a = t * th.orbitSpeed + th.seed;
   const cs = Math.cos(th.rotPhase);
@@ -362,9 +402,32 @@ export function createOrnithopterFleet(scene, assets) {
         flapFreq: 22.0 + i * 1.4,
       });
     }
+
+    // Esquadrão em formação V cruzando o deserto em altitude média
+    const vOffsets = [
+      [0, 0, 0],
+      [-20, -3.5, -16],
+      [20, -3.5, -16],
+    ];
+    vOffsets.forEach((wingOffset, idx) => {
+      const model = createOrnithopter(assets, idx === 0 ? 1.05 : 0.94);
+      ornithopterGroup.add(model.root);
+      ornithopterFleet.push({
+        mode: 'squadron',
+        song: null,
+        model,
+        seed: 1.15,
+        radX: 610,
+        radZ: 430,
+        orbitSpeed: 0.082,
+        altBase: 76,
+        wingOffset,
+        flapFreq: 24.5 + idx * 0.6,
+      });
+    });
   }
 
-  function update(elapsed, sunTargetSnapped, shadowSpan) {
+  function update(elapsed, sunTargetSnapped, shadowSpan, worldTerrainHeight = null) {
     for (let i = 0; i < ornithopterFleet.length; i++) {
       const th = ornithopterFleet[i];
       const m = th.model;
@@ -372,6 +435,11 @@ export function createOrnithopterFleet(scene, assets) {
       evalOrnithopterPos(th, elapsed, _thP0);
       evalOrnithopterPos(th, elapsed + eps, _thPp);
       evalOrnithopterPos(th, elapsed - eps, _thPm);
+      if (worldTerrainHeight && th.mode === 'squadron') {
+        _thP0.y = Math.max(_thP0.y, worldTerrainHeight(_thP0.x, _thP0.z) + 36);
+        _thPp.y = Math.max(_thPp.y, worldTerrainHeight(_thPp.x, _thPp.z) + 36);
+        _thPm.y = Math.max(_thPm.y, worldTerrainHeight(_thPm.x, _thPm.z) + 36);
+      }
 
       _thF.subVectors(_thPp, _thPm).normalize();
       _thAcc.copy(_thPp).add(_thPm).addScaledVector(_thP0, -2.0);
