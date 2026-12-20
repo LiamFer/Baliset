@@ -1683,8 +1683,8 @@ button {
   font-size: 8px;
   padding: 2px 5px;
   border-radius: 3px;
-  color: var(--lcol);
-  border: 1px solid color-mix(in srgb, var(--lcol) 45%, transparent);
+  color: var(--tcol, var(--lcol));
+  border: 1px solid color-mix(in srgb, var(--tcol, var(--lcol)) 45%, transparent);
 }
 
 /* Modal Modo Palco (Prévia Expandida da Letra) */
@@ -2510,4 +2510,779 @@ button {
   background: #F2A81D;
   border-color: #F2A81D;
   color: #3d0f0f;
+}
+
+/* Letra 2.0 (Leitura limpa, Multi-vocalistas & Teleprompter) */
+.lyricsModeSwitch {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.lyricsSettingsDrawer {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(242, 168, 29, 0.22);
+  background: rgba(20, 6, 6, 0.68);
+}
+
+.lyricsSettingsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lyricsEditActionsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vocalEditBtn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.vocalEditBtn:hover {
+  color: #F2A81D;
+}
+
+.lyricsListWrap {
+  position: relative;
+}
+
+.lyricsList.readMode {
+  gap: 6px;
+}
+
+.lyricsList.readMode .lyricTime {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.lyricsList.readMode .lyricRow:hover .lyricTime,
+.lyricsList.readMode .lyricRow.active .lyricTime {
+  opacity: 0.85;
+}
+
+.lyricsList.readMode .lyricRow {
+  padding: 7px 9px;
+}
+
+.lyricsList.readMode .lyricRow.past {
+  opacity: 0.45;
+}
+
+.lyricsList.readMode .lyricRow.nextUp {
+  opacity: 0.92;
+}
+
+.lyricsList.readMode .lyricText {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.lyricsList.readMode .lyricRow.active .lyricText {
+  font-size: 13.5px;
+}
+
+.lyricRow.rangeAnchor {
+  outline: 1px dashed #F2A81D;
+  background: rgba(242, 168, 29, 0.12);
+}
+
+.vocalStrips {
+  display: inline-flex;
+  align-self: stretch;
+  gap: 2px;
+  min-width: 4px;
+  flex-shrink: 0;
+}
+
+.vocalStrips i {
+  width: 3px;
+  border-radius: 2px;
+  display: block;
+}
+
+.vocalStrips.large i {
+  width: 4px;
+}
+
+.vocalStrips i.emptyStrip {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.lyricRowMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lyricVocDots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 115px;
+}
+
+.lyricMiniDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.4);
+}
+
+.entryCueBar {
+  position: relative;
+  height: 14px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+}
+
+.entryCueBar.compact {
+  height: 12px;
+}
+
+.entryCueFill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  opacity: 0.38;
+  transition: width 0.14s linear;
+}
+
+.entryCueLabel {
+  position: relative;
+  z-index: 1;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: #fff2d6;
+}
+
+.resumeScrollBtn {
+  position: sticky;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 8px auto 0;
+  display: block;
+  padding: 6px 12px;
+  border-radius: 99px;
+  border: 1px solid rgba(242, 168, 29, 0.65);
+  background: rgba(28, 8, 8, 0.94);
+  color: #FFE7B8;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+}
+
+.resumeScrollBtn.compact {
+  font-size: 9.5px;
+  padding: 4px 10px;
+}
+
+/* Teleprompter expandido */
+#lyricsStageCard.teleprompterModal {
+  width: min(880px, 100%);
+  max-height: 92vh;
+}
+
+.fontStepGroup {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.stageLinesWrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.stageLinesWrap .stageLines {
+  flex: 1;
+  min-height: 0;
+}
+
+.stageLineBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stageLine .stageText {
+  font-size: var(--stage-font, 19px);
+}
+
+.stageLine.active .stageText {
+  font-size: calc(var(--stage-font, 19px) + 2px);
+}
+
+.stageLine.dimmedFocus {
+  opacity: 0.25;
+}
+
+.stageLine.nextUp {
+  opacity: 0.9;
+}
+
+.stageVocalGroup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+.stageVocalTag {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  color: var(--tcol, #FFE7B8);
+  border: 1px solid color-mix(in srgb, var(--tcol, #F2A81D) 52%, transparent);
+}
+
+.stageClock {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.stageFocusHint {
+  color: #FFE7B8;
+}
+
+/* Modal Compartilhar Sala */
+.shareModalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: rgba(14, 4, 4, 0.78);
+  backdrop-filter: blur(10px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  pointer-events: auto;
+}
+
+.shareModalCard {
+  width: min(440px, 100%);
+  padding: 22px;
+  border-radius: 8px;
+  border: 1px solid rgba(242, 168, 29, 0.45);
+  background: rgba(28, 9, 8, 0.96);
+  display: grid;
+  gap: 14px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7);
+}
+
+.shareModalHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.shareModalHead h3 {
+  margin: 4px 0 2px;
+  font-family: var(--font-display);
+  font-size: 19px;
+  color: #fff0d0;
+}
+
+.shareCodeHero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(242, 168, 29, 0.35);
+  background: rgba(242, 168, 29, 0.08);
+}
+
+.shareCodeLabel {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--ink-soft);
+}
+
+.shareCodeValue {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  letter-spacing: 0.22em;
+  color: #F2A81D;
+}
+
+.shareUrlBox {
+  padding: 9px 11px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(14, 4, 4, 0.65);
+  overflow-x: auto;
+}
+
+.shareUrlBox code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #FFE7B8;
+  white-space: nowrap;
+}
+
+.shareModalActions {
+  display: flex;
+  gap: 10px;
+}
+
+.shareModalActions .action {
+  flex: 1;
+  text-align: center;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shareHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(247, 222, 178, 0.74);
+}
+
+/* Rota leve Mobile-first: /room/:code (zero 3D) */
+.roomShell {
+  height: 100dvh;
+  max-height: 100dvh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(circle at top right, #3a120d 0%, #170606 58%, #0e0404 100%);
+  color: var(--ink);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.roomCenterState {
+  justify-content: center;
+  align-items: center;
+  padding: 24px;
+}
+
+.roomErrorCard {
+  max-width: 400px;
+  padding: 24px;
+  border-radius: 8px;
+  border: 1px solid rgba(235, 87, 87, 0.45);
+  background: rgba(28, 9, 8, 0.92);
+  text-align: center;
+}
+
+.roomErrorCard h2 {
+  margin: 8px 0;
+  font-size: 18px;
+  color: #ffd0d0;
+}
+
+.roomHeader {
+  flex-shrink: 0;
+  padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+  border-bottom: 1px solid rgba(242, 168, 29, 0.22);
+  background: rgba(20, 6, 6, 0.94);
+  display: grid;
+  gap: 7px;
+}
+
+.roomHeadTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.roomTitleBlock {
+  min-width: 0;
+  flex: 1;
+}
+
+.roomTitleBlock h1 {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: #fff2d8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.roomLivePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid rgba(242, 168, 29, 0.35);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  color: #F2A81D;
+}
+
+.roomLivePill i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #F2A81D;
+}
+
+.roomLivePill.ok {
+  border-color: rgba(141, 224, 122, 0.55);
+  color: #b7f5a6;
+}
+
+.roomLivePill.ok i {
+  background: #8DE07A;
+  box-shadow: 0 0 8px rgba(141, 224, 122, 0.8);
+}
+
+.roomTopControls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.roomModeTabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.roomModeTab {
+  height: 29px;
+  border-radius: 6px;
+  border: 1px solid rgba(242, 168, 29, 0.24);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.roomModeTab.active {
+  background: rgba(242, 168, 29, 0.18);
+  border-color: #F2A81D;
+  color: #fff3db;
+  font-weight: 700;
+}
+
+.roomIdentityBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.roomIdentityBar::-webkit-scrollbar {
+  display: none;
+}
+
+.roomIdentityLabel {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.roomIdentityChips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.roomLinesWrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 10px 16px;
+  position: relative;
+}
+
+.roomLinesList {
+  max-width: 780px;
+  margin: 0 auto;
+  display: grid;
+  gap: 6px;
+}
+
+.roomLine {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: stretch;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.15s, border-color 0.15s;
+}
+
+.roomLine.active {
+  border-color: color-mix(in srgb, var(--lcol, #F2A81D) 68%, transparent);
+  background: color-mix(in srgb, var(--lcol, #F2A81D) 18%, rgba(40, 12, 10, 0.9));
+}
+
+.roomLine.past {
+  opacity: 0.45;
+}
+
+.roomLine.dimmedFocus {
+  opacity: 0.28;
+}
+
+.roomLine.rangeAnchor {
+  outline: 1.5px dashed #F2A81D;
+  background: rgba(242, 168, 29, 0.14);
+}
+
+.roomLineBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.roomLineText {
+  font-size: var(--room-font, 17px);
+  line-height: 1.35;
+  color: #f9e8c8;
+  word-break: break-word;
+}
+
+.roomLine.active .roomLineText {
+  color: #fff;
+  font-weight: 600;
+}
+
+.roomLineMetaRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.roomLineTime {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--muted);
+  margin-left: auto;
+}
+
+.roomBottomDock {
+  flex-shrink: 0;
+  padding: 8px 10px max(10px, env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(242, 168, 29, 0.26);
+  background: rgba(18, 5, 5, 0.96);
+  display: grid;
+  gap: 8px;
+}
+
+.roomEditTray {
+  display: grid;
+  gap: 6px;
+}
+
+.roomBrushRow {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.roomBrushRow::-webkit-scrollbar {
+  display: none;
+}
+
+.roomBrushChip {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(28, 9, 9, 0.85);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.roomBrushChip.active {
+  border-color: var(--vcol, #F2A81D);
+  background: color-mix(in srgb, var(--vcol, #F2A81D) 18%, rgba(30, 8, 8, 0.9));
+  color: #fff5df;
+  font-weight: 700;
+}
+
+.roomBrushChip.clear.active {
+  border-color: rgba(247, 222, 178, 0.65);
+}
+
+.roomThumbActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.roomThumbActions .miniPillBtn {
+  height: 28px;
+  font-size: 10px;
+}
+
+/* Player compartilhado estilo Spotify dentro da sala */
+.roomPlayerBar {
+  display: grid;
+  gap: 6px;
+}
+
+.roomProgressRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.roomTimeLabel {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-soft);
+  width: 34px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.roomProgressSlider {
+  flex: 1;
+  height: 6px;
+  appearance: none;
+  border-radius: 99px;
+  background: linear-gradient(
+    90deg,
+    #F2A81D 0%,
+    #F2A81D var(--pct, 0%),
+    rgba(255, 255, 255, 0.14) var(--pct, 0%),
+    rgba(255, 255, 255, 0.14) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.roomProgressSlider::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #FFE7B8;
+  border: 2px solid #F2A81D;
+  box-shadow: 0 0 8px rgba(242, 168, 29, 0.6);
+}
+
+.roomProgressSlider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #FFE7B8;
+  border: 2px solid #F2A81D;
+}
+
+.roomTransportRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.roomStepBtn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 99px;
+  border: 1px solid rgba(242, 168, 29, 0.28);
+  background: rgba(242, 168, 29, 0.08);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.roomStepBtn:active {
+  transform: scale(0.96);
+}
+
+.roomPlayCircle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid #F2A81D;
+  background: #F2A81D;
+  color: #360c0c;
+  font-size: 14px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 0 14px rgba(242, 168, 29, 0.35);
+}
+
+.roomPlayCircle.playing {
+  background: #fff0d0;
+  border-color: #fff0d0;
+}
+
+@media (max-width: 760px) {
+  #lyricsStageBackdrop {
+    padding: 0;
+  }
+  #lyricsStageCard.teleprompterModal {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    padding: 14px;
+  }
 }

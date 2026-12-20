@@ -70,6 +70,9 @@ public class Song {
     @Column(name = "youtube_id", length = 32)
     private String youtubeId;
 
+    @Column(name = "share_code", length = 16, unique = true)
+    private String shareCode;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "audio_asset_id")
     private AudioAsset audioAsset;

@@ -2,6 +2,7 @@ package com.baliset.song;
 
 import com.baliset.audio.AudioDtos;
 import com.baliset.audio.AudioJobService;
+import com.baliset.audio.SseNotificationService;
 import com.baliset.auth.User;
 import com.baliset.auth.UserRepository;
 import com.baliset.common.ApiException;
@@ -27,6 +28,7 @@ public class SongService {
     private final SongRepository songRepository;
     private final UserRepository userRepository;
     private final AudioJobService audioJobService;
+    private final SseNotificationService sseNotificationService;
 
     @Transactional(readOnly = true)
     public List<SongDtos.SongResponse> listUserSongs(UUID userId) {
@@ -129,6 +131,17 @@ public class SongService {
         }
 
         Song saved = songRepository.save(song);
+        if (saved.getShareCode() != null) {
+            SongLyrics savedLyr = saved.getLyrics();
+            Map<String, Object> evt = Map.of(
+                    "songId", saved.getId(),
+                    "source", savedLyr.getSource(),
+                    "isSynced", Boolean.TRUE.equals(savedLyr.getIsSynced()),
+                    "vocalists", savedLyr.getVocalistsJson(),
+                    "lines", savedLyr.getLinesJson()
+            );
+            sseNotificationService.notifyRoom(saved.getShareCode(), "lyrics-updated", evt);
+        }
         return SongDtos.SongResponse.from(saved);
     }
 
@@ -152,6 +165,17 @@ public class SongService {
         if (req.lines() != null) lyr.setLinesJson(new ArrayList<>(req.lines()));
 
         Song saved = songRepository.save(song);
+        if (saved.getShareCode() != null) {
+            SongLyrics savedLyr = saved.getLyrics();
+            Map<String, Object> evt = Map.of(
+                    "songId", saved.getId(),
+                    "source", savedLyr.getSource(),
+                    "isSynced", Boolean.TRUE.equals(savedLyr.getIsSynced()),
+                    "vocalists", savedLyr.getVocalistsJson(),
+                    "lines", savedLyr.getLinesJson()
+            );
+            sseNotificationService.notifyRoom(saved.getShareCode(), "lyrics-updated", evt);
+        }
         return SongDtos.SongResponse.from(saved);
     }
 

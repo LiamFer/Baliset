@@ -289,6 +289,19 @@ public class AudioJobService {
                             lyricsSource
                     )
             );
+            if (song.getShareCode() != null && hasAligned && song.getLyrics() != null) {
+                sseNotificationService.notifyRoom(
+                        song.getShareCode(),
+                        "lyrics-updated",
+                        Map.of(
+                                "songId", song.getId(),
+                                "source", song.getLyrics().getSource(),
+                                "isSynced", Boolean.TRUE.equals(song.getLyrics().getIsSynced()),
+                                "vocalists", song.getLyrics().getVocalistsJson(),
+                                "lines", song.getLyrics().getLinesJson()
+                        )
+                );
+            }
         }
     }
 
@@ -297,8 +310,22 @@ public class AudioJobService {
         List<Map<String, Object>> merged = new java.util.ArrayList<>(aligned.size());
         for (int i = 0; i < aligned.size(); i++) {
             Map<String, Object> item = new HashMap<>(aligned.get(i));
-            if (i < existing.size() && existing.get(i) != null && existing.get(i).get("vocalistId") != null) {
-                item.put("vocalistId", existing.get(i).get("vocalistId"));
+            if (i < existing.size() && existing.get(i) != null) {
+                Map<String, Object> old = existing.get(i);
+                Object oldIdsObj = old.get("vocalistIds");
+                List<String> preservedIds = new java.util.ArrayList<>();
+                if (oldIdsObj instanceof List<?> list) {
+                    for (Object v : list) {
+                        if (v != null && !String.valueOf(v).isBlank()) preservedIds.add(String.valueOf(v));
+                    }
+                }
+                if (preservedIds.isEmpty() && old.get("vocalistId") != null && !String.valueOf(old.get("vocalistId")).isBlank()) {
+                    preservedIds.add(String.valueOf(old.get("vocalistId")));
+                }
+                if (!preservedIds.isEmpty()) {
+                    item.put("vocalistIds", preservedIds);
+                    item.put("vocalistId", preservedIds.get(0));
+                }
             }
             merged.add(item);
         }

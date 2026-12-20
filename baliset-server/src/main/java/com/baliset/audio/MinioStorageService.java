@@ -1,9 +1,12 @@
 package com.baliset.audio;
 
 import io.minio.BucketExistsArgs;
+import io.minio.GetObjectArgs;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
+import io.minio.StatObjectArgs;
+import io.minio.StatObjectResponse;
 import io.minio.http.Method;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -78,5 +81,30 @@ public class MinioStorageService {
             throw new IllegalStateException("Falha ao acessar armazenamento de áudio.", ex);
         }
         return urls;
+    }
+
+    public StatObjectResponse statObject(String objectKey) {
+        try {
+            ensureBucket();
+            return client.statObject(StatObjectArgs.builder().bucket(bucket).object(objectKey).build());
+        } catch (Exception ex) {
+            throw new IllegalStateException("Áudio não encontrado no armazenamento.", ex);
+        }
+    }
+
+    public java.io.InputStream getObjectRange(String objectKey, long offset, long length) {
+        try {
+            ensureBucket();
+            return client.getObject(
+                    GetObjectArgs.builder()
+                            .bucket(bucket)
+                            .object(objectKey)
+                            .offset(offset)
+                            .length(length)
+                            .build()
+            );
+        } catch (Exception ex) {
+            throw new IllegalStateException("Falha ao ler áudio do armazenamento.", ex);
+        }
     }
 }

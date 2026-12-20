@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { TUNINGS } from '../data/initialSongs.js';
 import { DUNE_LABELS } from '../engine/constants.js';
 import { clamp } from '../engine/noise.js';
-import { VOCALIST_PALETTE } from '../services/lyricsService.js';
+import { getLineVocalistIds, VOCALIST_PALETTE } from '../services/lyricsService.js';
 import { STEM_LABELS, STEM_ORDER } from '../services/stemAudioEngine.js';
 import { LyricsStageModal } from './LyricsStageModal.jsx';
 
@@ -70,11 +70,12 @@ export function SongPanel({
   onUpdateSpeedTrainer,
   onSearchLyrics,
   onSelectLyricsMatch,
-  onAssignLineVocalist,
+  onAssignLineVocalists,
   onAddVocalist,
   onRenameVocalist,
   onRemoveVocalist,
   onGoLive,
+  onOpenShareRoom,
   stemsLoading,
   stemsReady,
   stemMix,
@@ -96,7 +97,13 @@ export function SongPanel({
   const [draftTuning, setDraftTuning] = useState('E Standard');
   const [editingPassageIdx, setEditingPassageIdx] = useState(-1);
   const [draftPassageName, setDraftPassageName] = useState('');
-  const [activeVocalistId, setActiveVocalistId] = useState(null);
+  const [lyricsEditMode, setLyricsEditMode] = useState(false);
+  const [lyricsToolsOpen, setLyricsToolsOpen] = useState(false);
+  const [brushIds, setBrushIds] = useState([]);
+  const [rangeMode, setRangeMode] = useState(false);
+  const [rangeStartIdx, setRangeStartIdx] = useState(null);
+  const [lastPaintedIdx, setLastPaintedIdx] = useState(null);
+  const [scrollPaused, setScrollPaused] = useState(false);
   const [editingVocId, setEditingVocId] = useState(null);
   const [draftVocName, setDraftVocName] = useState('');
   const [stageOpen, setStageOpen] = useState(false);
@@ -105,6 +112,7 @@ export function SongPanel({
   const scrubbingRef = useRef(false);
   const tapTimesRef = useRef([]);
   const activeLyricRef = useRef(null);
+  const manualScrollUntilRef = useRef(0);
 
   useEffect(() => {
     setEditingSong(false);
@@ -113,11 +121,17 @@ export function SongPanel({
     setShowNewPassage(false);
     setEditingVocId(null);
     setStageOpen(false);
+    setLyricsToolsOpen(false);
+    setRangeMode(false);
+    setRangeStartIdx(null);
+    setLastPaintedIdx(null);
+    setScrollPaused(false);
+    manualScrollUntilRef.current = 0;
     if (song) {
       setDraftTitle(song.title);
       setDraftArtist(song.artist);
       setDraftTuning(song.tuning || 'E Standard');
-      setActiveVocalistId(song.vocalists?.[0]?.id || null);
+      setBrushIds(song.vocalists?.[0]?.id ? [song.vocalists[0].id] : []);
     }
   }, [song?.id]);
 
@@ -142,9 +156,22 @@ export function SongPanel({
 
   useEffect(() => {
     if (activeTab === 'lyrics' && playing && activeLyricRef.current) {
-      activeLyricRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (Date.now() >= manualScrollUntilRef.current) {
+        activeLyricRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
     }
   }, [activeTab, playing, activeLineIndex]);
+
+  useEffect(() => {
+    if (activeTab !== 'lyrics') return undefined;
+    const id = setInterval(() => {
+      if (manualScrollUntilRef.current > 0 && Date.now() >= manualScrollUntilRef.current) {
+        manualScrollUntilRef.current = 0;
+        setScrollPaused(false);
+      }
+    }, 500);
+    return () => clearInterval(id);
+  }, [activeTab]);
 
   if (!song) return null;
 
@@ -742,180 +769,399 @@ export function SongPanel({
           </div>
         )}
 
-        {/* ABA 3: LETRA (Automática LRCLIB + Search again + Cores por vocalista) */}
+        {/* ABA 3: LETRA 2.0 (Leitura limpa + Edição combinável + Sala compartilhada) */}
         {activeTab === 'lyrics' && (
           <div className="tabBody lyricsTab">
             <div className="lyricsToolbar">
-              <span className="lyricsSourceTag">
-                {lyricsStatus === 'loading'
-                  ? 'BUSCANDO NA LRCLIB...'
-                  : song.lyricsState?.isSynced
-                  ? 'LRCLIB · SYNC LRC'
-                  : lines.length
-                  ? 'LRCLIB · TEXTO'
-                  : 'SEM LETRA'}
-              </span>
+              <div className="lyricsModeSwitch" role="group" aria-label="Modo da letra">
+                <button
+                  type="button"
+                  className={`miniPillBtn ${!lyricsEditMode ? 'active' : ''}`}
+                  onClick={() => {
+                    setLyricsEditMode(false);
+                    setRangeMode(false);
+                    setRangeStartIdx(null);
+                  }}
+                >
+                  Leitura
+                </button>
+                <button
+                  type="button"
+                  className={`miniPillBtn ${lyricsEditMode ? 'active' : ''}`}
+                  onClick={() => setLyricsEditMode(true)}
+                >
+                  Editar vozes
+                </button>
+              </div>
 
               <div className="lyricsToolBtns">
                 <button
                   type="button"
-                  className={`duneReloadBtn ${lyricsStatus === 'loading' ? 'spinning' : ''}`}
-                  title="Search again — buscar letra novamente na LRCLIB"
-                  onClick={() => onSearchLyrics(song.id, { title: song.title, artist: song.artist, duration: song.dur })}
-                  disabled={lyricsStatus === 'loading'}
+                  className="miniPillBtn"
+                  onClick={() => onOpenShareRoom(song)}
+                  title="Abrir código/link da sala para a banda marcar no celular"
                 >
-                  <DuneReloadIcon />
-                  <span>Search again</span>
+                  {song.shareCode ? `Sala ${song.shareCode}` : 'Sala'}
                 </button>
                 {lines.length > 0 && (
                   <button
                     type="button"
                     className="iconBtn"
-                    title="Expandir Modo Palco"
+                    title="Expandir Teleprompter (Modo Palco)"
                     onClick={() => setStageOpen(true)}
                   >
                     ⤢
                   </button>
                 )}
+                <button
+                  type="button"
+                  className={`iconBtn ${lyricsToolsOpen ? 'active' : ''}`}
+                  title="Ajustes da letra e busca LRCLIB"
+                  onClick={() => setLyricsToolsOpen((v) => !v)}
+                >
+                  ⚙
+                </button>
               </div>
             </div>
 
-            {lyricsMatches.length > 1 && (
-              <select
-                className="metaSelect lyricsMatchSelect"
-                value={song.lyricsState?.selectedMatchId || ''}
-                onChange={(e) => onSelectLyricsMatch(song.id, Number(e.target.value))}
-                aria-label="Escolher versão da letra"
-              >
-                {lyricsMatches.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.isSynced ? '● LRC' : '○ Texto'} · {m.trackName} ({fmt(m.duration)})
-                  </option>
-                ))}
-              </select>
+            {lyricsToolsOpen && (
+              <div className="lyricsSettingsDrawer">
+                <div className="lyricsSettingsRow">
+                  <span className="lyricsSourceTag">
+                    {lyricsStatus === 'loading'
+                      ? 'BUSCANDO NA LRCLIB...'
+                      : song.lyricsState?.isSynced
+                      ? `${song.lyricsState?.source || 'LRCLIB'} · SYNC`
+                      : lines.length
+                      ? `${song.lyricsState?.source || 'LRCLIB'} · TEXTO`
+                      : 'SEM LETRA'}
+                  </span>
+                  <button
+                    type="button"
+                    className={`duneReloadBtn ${lyricsStatus === 'loading' ? 'spinning' : ''}`}
+                    title="Search again — buscar letra novamente na LRCLIB"
+                    onClick={() => onSearchLyrics(song.id, { title: song.title, artist: song.artist, duration: song.dur })}
+                    disabled={lyricsStatus === 'loading'}
+                  >
+                    <DuneReloadIcon />
+                    <span>Search again</span>
+                  </button>
+                </div>
+                {lyricsMatches.length > 1 && (
+                  <select
+                    className="metaSelect lyricsMatchSelect"
+                    value={song.lyricsState?.selectedMatchId || ''}
+                    onChange={(e) => onSelectLyricsMatch(song.id, Number(e.target.value))}
+                    aria-label="Escolher versão da letra"
+                  >
+                    {lyricsMatches.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.isSynced ? '● LRC' : '○ Texto'} · {m.trackName} ({fmt(m.duration)})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             )}
 
-            {/* Paleta de vocalistas da banda */}
-            <div className="vocalistBar">
-              {(song.vocalists || []).map((v) => (
-                <div
-                  key={v.id}
-                  className={`vocalChip ${activeVocalistId === v.id ? 'active' : ''}`}
-                  style={{ '--vcol': v.color }}
-                  onClick={() => setActiveVocalistId(v.id)}
-                  onDoubleClick={() => {
-                    setEditingVocId(v.id);
-                    setDraftVocName(v.name);
-                  }}
-                  title="Clique para selecionar pincel · Duplo clique para renomear"
-                >
-                  <i className="vocalDot" />
-                  {editingVocId === v.id ? (
-                    <input
-                      className="vocalInlineInput"
-                      autoFocus
-                      value={draftVocName}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setDraftVocName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          onRenameVocalist(song.id, v.id, draftVocName.trim() || v.name);
-                          setEditingVocId(null);
-                        } else if (e.key === 'Escape') {
-                          e.stopPropagation();
-                          setEditingVocId(null);
+            {lyricsEditMode && (
+              <>
+                <div className="vocalistBar">
+                  {(song.vocalists || []).map((v) => {
+                    const isPicked = brushIds.includes(v.id);
+                    return (
+                      <div
+                        key={v.id}
+                        className={`vocalChip ${isPicked ? 'active' : ''}`}
+                        style={{ '--vcol': v.color }}
+                        onClick={() =>
+                          setBrushIds((prev) =>
+                            prev.includes(v.id) ? prev.filter((id) => id !== v.id) : [...prev, v.id]
+                          )
                         }
-                      }}
-                      onBlur={() => {
-                        onRenameVocalist(song.id, v.id, draftVocName.trim() || v.name);
-                        setEditingVocId(null);
-                      }}
-                    />
-                  ) : (
-                    <span>{v.name}</span>
-                  )}
-                  {(song.vocalists || []).length > 1 && (
+                        title="Clique para combinar este vocalista no pincel"
+                      >
+                        <i className="vocalDot" />
+                        {editingVocId === v.id ? (
+                          <input
+                            className="vocalInlineInput"
+                            autoFocus
+                            value={draftVocName}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setDraftVocName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                onRenameVocalist(song.id, v.id, draftVocName.trim() || v.name);
+                                setEditingVocId(null);
+                              } else if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setEditingVocId(null);
+                              }
+                            }}
+                            onBlur={() => {
+                              onRenameVocalist(song.id, v.id, draftVocName.trim() || v.name);
+                              setEditingVocId(null);
+                            }}
+                          />
+                        ) : (
+                          <span>{v.name}</span>
+                        )}
+                        <button
+                          type="button"
+                          className="vocalEditBtn"
+                          title="Renomear vocalista"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingVocId(v.id);
+                            setDraftVocName(v.name);
+                          }}
+                        >
+                          ✎
+                        </button>
+                        {(song.vocalists || []).length > 1 && (
+                          <button
+                            type="button"
+                            className="vocalDel"
+                            title="Remover vocalista"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveVocalist(song.id, v.id);
+                              setBrushIds((prev) => prev.filter((id) => id !== v.id));
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    className={`vocalChip clear ${(song.vocalists || []).length > 0 && brushIds.length === (song.vocalists || []).length ? 'active' : ''}`}
+                    onClick={() => setBrushIds((song.vocalists || []).map((v) => v.id))}
+                    title="Selecionar todos os vocalistas no pincel"
+                  >
+                    Todos
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`vocalChip clear ${brushIds.length === 0 ? 'active' : ''}`}
+                    onClick={() => setBrushIds([])}
+                    title="Modo apagar marcações ao clicar"
+                  >
+                    Limpar
+                  </button>
+
+                  {(song.vocalists || []).length < VOCALIST_PALETTE.length && (
                     <button
                       type="button"
-                      className="vocalDel"
-                      title="Remover vocalista"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveVocalist(song.id, v.id);
-                        if (activeVocalistId === v.id) setActiveVocalistId(null);
+                      className="miniPillBtn"
+                      onClick={() => {
+                        const newId = onAddVocalist(song.id);
+                        if (newId) setBrushIds((prev) => [...prev, newId]);
                       }}
+                      title="Adicionar vocalista"
                     >
-                      ×
+                      + Vocal
                     </button>
                   )}
                 </div>
-              ))}
 
-              <button
-                type="button"
-                className={`vocalChip clear ${activeVocalistId === null ? 'active' : ''}`}
-                onClick={() => setActiveVocalistId(null)}
-                title="Limpar marcação ao clicar na linha"
-              >
-                Todos
-              </button>
-
-              {(song.vocalists || []).length < VOCALIST_PALETTE.length && (
-                <button
-                  type="button"
-                  className="miniPillBtn"
-                  onClick={() => {
-                    const newId = onAddVocalist(song.id);
-                    if (newId) setActiveVocalistId(newId);
-                  }}
-                  title="Adicionar vocalista"
-                >
-                  + Vocal
-                </button>
-              )}
-            </div>
+                <div className="lyricsEditActionsRow">
+                  <button
+                    type="button"
+                    className={`miniPillBtn ${rangeMode ? 'active' : ''}`}
+                    onClick={() => {
+                      setRangeMode((r) => !r);
+                      setRangeStartIdx(null);
+                    }}
+                    title="Toque em uma linha de início e depois na linha final para pintar tudo"
+                  >
+                    {rangeMode
+                      ? rangeStartIdx !== null
+                        ? `Fim do intervalo (início #${rangeStartIdx + 1})`
+                        : 'Toque no início do trecho'
+                      : 'Intervalo (2 toques)'}
+                  </button>
+                  {lastPaintedIdx !== null && lines[lastPaintedIdx] && (
+                    <button
+                      type="button"
+                      className="miniPillBtn"
+                      onClick={() => {
+                        const baseLine = lines[lastPaintedIdx];
+                        const key = baseLine.text.trim().toLowerCase();
+                        const matchingIds = lines
+                          .filter((l) => l.text.trim().toLowerCase() === key)
+                          .map((l) => l.id);
+                        const baseVocs = getLineVocalistIds(baseLine);
+                        onAssignLineVocalists(song.id, matchingIds, 'SET', baseVocs);
+                      }}
+                      title="Copia a marcação do último verso clicado para versos idênticos (ex.: refrão)"
+                    >
+                      Aplicar em iguais
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
 
             {lyricsStatus === 'error' && (
-              <div className="empty">Não foi possível consultar a LRCLIB agora. Tente “Search again”.</div>
+              <div className="empty">Não foi possível consultar a LRCLIB agora. Abra ⚙ e tente “Search again”.</div>
             )}
 
             {lyricsStatus !== 'loading' && lyricsStatus !== 'error' && !lines.length && (
               <div className="empty">
-                Nenhuma letra encontrada para “{song.title}”. Edite o título/artista acima e clique em Search again.
+                Nenhuma letra encontrada para “{song.title}”. Edite o título/artista acima e tente Search again em ⚙.
               </div>
             )}
 
-            {lines.length > 0 && (
-              <div className="lyricsList">
-                {lines.map((ln, idx) => {
-                  const isActive = idx === activeLineIndex;
-                  const voc = ln.vocalistId ? vocalistMap.get(ln.vocalistId) : null;
-                  return (
-                    <div
-                      key={ln.id}
-                      ref={isActive ? activeLyricRef : null}
-                      className={`lyricRow ${isActive ? 'active' : ''} ${voc ? 'tagged' : ''}`}
-                      style={voc ? { '--lcol': voc.color } : undefined}
-                      onClick={() => onAssignLineVocalist(song.id, ln.id, activeVocalistId)}
-                      title="Clique na letra para pintar vocalista · Clique no tempo para ir até lá"
-                    >
-                      <button
-                        type="button"
-                        className="lyricTime"
-                        onClick={(e) => {
-                          e.stopPropagation();
+            {lines.length > 0 && (() => {
+              const nextLine = activeLineIndex + 1 < lines.length ? lines[activeLineIndex + 1] : null;
+              const gapToNext = nextLine ? nextLine.time - time : null;
+              const showCue =
+                !lyricsEditMode &&
+                playing &&
+                nextLine &&
+                gapToNext !== null &&
+                gapToNext > 0.2 &&
+                gapToNext <= 5.5 &&
+                (activeLineIndex < 0 || nextLine.time - (lines[activeLineIndex]?.time || 0) > 4.2);
+
+              return (
+                <div className="lyricsListWrap">
+                  <div
+                    className={`lyricsList ${lyricsEditMode ? 'editMode' : 'readMode'}`}
+                    onWheel={() => {
+                      manualScrollUntilRef.current = Date.now() + 4500;
+                      setScrollPaused(true);
+                    }}
+                    onTouchMove={() => {
+                      manualScrollUntilRef.current = Date.now() + 4500;
+                      setScrollPaused(true);
+                    }}
+                  >
+                    {lines.map((ln, idx) => {
+                      const isActive = idx === activeLineIndex;
+                      const isNext = idx === activeLineIndex + 1;
+                      const isPast = !lyricsEditMode && activeLineIndex >= 0 && idx < activeLineIndex;
+                      const lineVocIds = getLineVocalistIds(ln);
+                      const lineVocs = lineVocIds.map((id) => vocalistMap.get(id)).filter(Boolean);
+                      const primaryCol = lineVocs[0]?.color || '#F2A81D';
+                      const cueThis = showCue && isNext;
+                      const isRangeAnchor = rangeMode && rangeStartIdx === idx;
+
+                      const handleLineClick = (e) => {
+                        if (!lyricsEditMode) {
                           onSeek(ln.time);
-                        }}
-                      >
-                        {fmt(ln.time)}
-                      </button>
-                      <span className="lyricText">{ln.text}</span>
-                      {voc && <span className="lyricVocBadge">{voc.name}</span>}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                          return;
+                        }
+                        if (rangeMode) {
+                          if (rangeStartIdx === null) {
+                            setRangeStartIdx(idx);
+                          } else {
+                            const lo = Math.min(rangeStartIdx, idx);
+                            const hi = Math.max(rangeStartIdx, idx);
+                            const rangeIds = lines.slice(lo, hi + 1).map((l) => l.id);
+                            onAssignLineVocalists(song.id, rangeIds, brushIds.length ? 'SET' : 'SET', brushIds);
+                            setLastPaintedIdx(idx);
+                            setRangeStartIdx(null);
+                            setRangeMode(false);
+                          }
+                          return;
+                        }
+                        if (e.shiftKey && lastPaintedIdx !== null) {
+                          const lo = Math.min(lastPaintedIdx, idx);
+                          const hi = Math.max(lastPaintedIdx, idx);
+                          const rangeIds = lines.slice(lo, hi + 1).map((l) => l.id);
+                          onAssignLineVocalists(song.id, rangeIds, 'SET', brushIds);
+                          setLastPaintedIdx(idx);
+                          return;
+                        }
+                        onAssignLineVocalists(song.id, [ln.id], brushIds.length ? 'TOGGLE' : 'SET', brushIds);
+                        setLastPaintedIdx(idx);
+                      };
+
+                      return (
+                        <div
+                          key={ln.id}
+                          ref={isActive ? activeLyricRef : null}
+                          className={`lyricRow ${isActive ? 'active' : ''} ${isNext ? 'nextUp' : ''} ${isPast ? 'past' : ''} ${lineVocs.length ? 'tagged' : ''} ${isRangeAnchor ? 'rangeAnchor' : ''}`}
+                          style={lineVocs.length ? { '--lcol': primaryCol } : undefined}
+                          onClick={handleLineClick}
+                          title={
+                            lyricsEditMode
+                              ? 'Toque para marcar/alternar · Shift+Clique para intervalo · Clique no tempo para ouvir'
+                              : 'Clique para ir até este verso'
+                          }
+                        >
+                          <span className="vocalStrips" aria-hidden="true">
+                            {lineVocs.length ? (
+                              lineVocs.map((v) => <i key={v.id} style={{ background: v.color }} />)
+                            ) : (
+                              <i className="emptyStrip" />
+                            )}
+                          </span>
+
+                          <div className="lyricRowMain">
+                            <span className="lyricText">{ln.text}</span>
+                            {cueThis && (
+                              <div className="entryCueBar compact">
+                                <span
+                                  className="entryCueFill"
+                                  style={{
+                                    width: `${Math.min(100, Math.max(8, (1 - gapToNext / 5.5) * 100))}%`,
+                                    background: primaryCol,
+                                  }}
+                                />
+                                <span className="entryCueLabel">entra em {Math.ceil(gapToNext)}s</span>
+                              </div>
+                            )}
+                          </div>
+
+                          {lineVocs.length > 0 && (
+                            <span className="lyricVocDots" title={lineVocs.map((v) => v.name).join(' + ')}>
+                              {lyricsEditMode
+                                ? lineVocs.map((v) => (
+                                    <span key={v.id} className="lyricVocBadge" style={{ '--tcol': v.color }}>
+                                      {v.name}
+                                    </span>
+                                  ))
+                                : lineVocs.map((v) => <i key={v.id} className="lyricMiniDot" style={{ background: v.color }} />)}
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            className="lyricTime"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSeek(ln.time);
+                            }}
+                          >
+                            {fmt(ln.time)}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {scrollPaused && activeLineIndex >= 0 && (
+                    <button
+                      type="button"
+                      className="resumeScrollBtn compact"
+                      onClick={() => {
+                        manualScrollUntilRef.current = 0;
+                        setScrollPaused(false);
+                        activeLyricRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                      }}
+                    >
+                      ↓ Voltar para verso atual
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -925,9 +1171,21 @@ export function SongPanel({
             <div className="sectionLabel compactTop">
               <span>Separador IA ({song.audioState?.model || 'htdemucs_6s'})</span>
               {audioStatus === 'READY' && (
-                <button type="button" className="miniPillBtn" onClick={onResetStemMix}>
-                  Resetar mix
-                </button>
+                <div className="lyricsToolBtns">
+                  {song.youtubeUrl && (
+                    <button
+                      type="button"
+                      className="miniPillBtn"
+                      title="Reprocessar áudio, gerar preview MP3 e realinhar letra com Whisper"
+                      onClick={() => onReprocessAudio(song.id)}
+                    >
+                      Reprocessar
+                    </button>
+                  )}
+                  <button type="button" className="miniPillBtn" onClick={onResetStemMix}>
+                    Resetar mix
+                  </button>
+                </div>
               )}
             </div>
 

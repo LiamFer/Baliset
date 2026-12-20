@@ -11,9 +11,19 @@ import { createDuneEngine } from '../engine/DuneEngine.js';
 import { clamp } from '../engine/noise.js';
 import { DEFAULT_SOLAR_HOUR } from '../engine/solar.js';
 import { getAuthToken } from '../services/apiClient.js';
-import { parseLrc, parsePlainLyrics, searchLrclibLyrics, VOCALIST_PALETTE } from '../services/lyricsService.js';
+import {
+  applyVocalistActionToLines,
+  getLineVocalistIds,
+  normalizeLinesList,
+  parseLrc,
+  parsePlainLyrics,
+  searchLrclibLyrics,
+  VOCALIST_PALETTE,
+  withLineVocalistIds,
+} from '../services/lyricsService.js';
 import { playMetronomeClick } from '../services/metronomeService.js';
 import { createPlayerAdapter } from '../services/playerAdapter.js';
+import { ensureShareCodeApi, pushLiveStateApi } from '../services/roomService.js';
 import { createDefaultStemMix, createStemAudioEngine } from '../services/stemAudioEngine.js';
 import {
   createSongApi,
@@ -48,6 +58,9 @@ export function StudioPage({ user, onLogout }) {
   const songsRef = useRef([]);
   songsRef.current = songs;
   const [selectedId, setSelectedId] = useState(null);
+  const selectedIdRef = useRef(null);
+  selectedIdRef.current = selectedId;
+  const suppressLivePushUntilRef = useRef(0);
   const [stemsLoading, setStemsLoading] = useState(false);
   const [stemsReadyForId, setStemsReadyForId] = useState(null);
   const [stemMix, setStemMix] = useState(() => createDefaultStemMix());
@@ -70,6 +83,7 @@ export function StudioPage({ user, onLogout }) {
   const [solarAuto, setSolarAuto] = useState(false);
   const [indexOpen, setIndexOpen] = useState(false);
   const [immersed, setImmersed] = useState(false);
+  const [shareModal, setShareModal] = useState(null);
   const [toast, setToast] = useState({ visible: false, kind: 'info', badge: '', title: '', subtitle: '' });
 
   // Metrônomo Web Audio, Count-in e Speed Trainer
@@ -395,7 +409,7 @@ export function StudioPage({ user, onLogout }) {
                   status: 'ready',
                   source: payload.lyricsSource || s.lyricsState?.source || 'WHISPER',
                   isSynced: true,
-                  lines: payload.alignedLines,
+                  lines: normalizeLinesList(payload.alignedLines),
                   error: null,
                 }
               : s.lyricsState;
@@ -451,15 +465,108 @@ export function StudioPage({ user, onLogout }) {
       }
     };
 
+    const handleLyricsUpdated = (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (!payload?.songId) return;
+        const normLines = normalizeLinesList(payload.lines || []);
+        setSongs((prev) =>
+          prev.map((s) =>
+            s.id === payload.songId
+              ? {
+                  ...s,
+                  vocalists: Array.isArray(payload.vocalists) ? payload.vocalists : s.vocalists,
+                  lyricsState: {
+                    ...(s.lyricsState || {}),
+                    status: normLines.length ? 'ready' : s.lyricsState?.status || 'idle',
+                    source: payload.source || s.lyricsState?.source || 'LRCLIB',
+                    isSynced: payload.isSynced ?? Boolean(s.lyricsState?.isSynced),
+                    lines: normLines,
+                  },
+                }
+              : s
+          )
+        );
+      } catch {
+        // Ignora payload inválido
+      }
+    };
+
+    const handleLiveCommand = (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (!payload?.songId) return;
+        const target = songsRef.current.find((s) => s.id === payload.songId);
+        if (!target) return;
+
+        suppressLivePushUntilRef.current = Date.now() + 900;
+        const nextTime = clamp(Number(payload.time || 0), 0, target.dur || 240);
+        const nextSpeed = Number(payload.speed || speedRef.current || 1);
+        const nextPlaying = Boolean(payload.playing);
+
+        cancelCountIn();
+        setCurrentPassageIndex(-1);
+
+        if (selectedIdRef.current !== payload.songId) {
+          setSelectedId(payload.songId);
+          setMarkIn(null);
+          setMarkOut(null);
+          if (engineRef.current) {
+            engineRef.current.selectSong(payload.songId, true);
+          }
+        }
+
+        const wasPlaying = playingRef.current;
+        timeRef.current = nextTime;
+        setTime(nextTime);
+        if (nextSpeed !== speedRef.current) setSpeed(nextSpeed);
+        player.sync({ playing: nextPlaying, time: nextTime, speed: nextSpeed, currentPassageIndex: -1 });
+        if (nextPlaying) {
+          stemEngineRef.current?.unlock().then((ok) => {
+            if (!ok && playingRef.current) {
+              showToast({
+                kind: 'info',
+                badge: 'Áudio bloqueado pelo navegador',
+                title: 'Clique em qualquer lugar do PC',
+                subtitle: 'O play foi acionado pelo celular, basta um clique na janela para liberar o som.',
+                duration: 5200,
+              });
+            }
+          });
+        }
+        if (wasPlaying === nextPlaying && selectedIdRef.current === payload.songId) {
+          stemEngineRef.current?.seek(nextTime, nextPlaying, nextSpeed);
+        } else {
+          setPlaying(nextPlaying);
+        }
+      } catch {
+        // Ignora comando inválido
+      }
+    };
+
     es.addEventListener('audio-status', handleAudioEvent);
     es.addEventListener('audio-preview', handleAudioEvent);
     es.addEventListener('audio-ready', handleAudioEvent);
     es.addEventListener('audio-failed', handleAudioEvent);
+    es.addEventListener('lyrics-updated', handleLyricsUpdated);
+    es.addEventListener('live-command', handleLiveCommand);
 
     return () => {
       es.close();
     };
-  }, [user?.id, showToast]);
+  }, [user?.id, showToast, player]);
+
+  // Sincroniza estado ao vivo com celulares abertos em /room/:code apenas em mudanças explícitas do estúdio (sem heartbeat ruidoso)
+  useEffect(() => {
+    const songId = selectedSong?.id;
+    const shareCode = selectedSong?.shareCode;
+    if (!songId || !shareCode) return undefined;
+
+    if (Date.now() >= suppressLivePushUntilRef.current) {
+      pushLiveStateApi(songId, { playing, time: timeRef.current, speed }).catch(() => {});
+    }
+    return undefined;
+  }, [selectedSong?.id, selectedSong?.shareCode, playing, speed]);
 
   // Carrega MP3 normal assim que preview ficar pronto e evolui sem corte para os 6 stems quando READY
   useEffect(() => {
@@ -532,6 +639,28 @@ export function StudioPage({ user, onLogout }) {
   useEffect(() => () => {
     stemEngineRef.current?.dispose();
     stemEngineRef.current = null;
+  }, []);
+
+  // Destrava o AudioContext já no primeiro gesto no PC para permitir Play remoto vindo do celular
+  useEffect(() => {
+    const unlockOnGesture = () => {
+      const engine = stemEngineRef.current;
+      if (!engine) return;
+      const wasSuspended = engine.isSuspended();
+      engine.unlock().then((ok) => {
+        if (ok && wasSuspended && playingRef.current && engine.hasBuffers()) {
+          engine.seek(timeRef.current, true, speedRef.current);
+        }
+      });
+    };
+    window.addEventListener('pointerdown', unlockOnGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', unlockOnGesture, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnGesture, true);
+      window.removeEventListener('keydown', unlockOnGesture, true);
+      window.removeEventListener('touchstart', unlockOnGesture, true);
+    };
   }, []);
 
   // Metrônomo Web Audio no BPM da música selecionada.
@@ -715,6 +844,9 @@ export function StudioPage({ user, onLogout }) {
     setTime(nextTime);
     player.seek(nextTime);
     stemEngineRef.current?.seek(nextTime, playing, speed);
+    if (selectedSong?.shareCode) {
+      pushLiveStateApi(selectedSong.id, { playing, time: nextTime, speed }).catch(() => {});
+    }
   };
 
   const handleReprocessAudio = async (songId) => {
@@ -962,14 +1094,11 @@ export function StudioPage({ user, onLogout }) {
     });
   };
 
-  const handleAssignLineVocalist = (songId, lineId, vocalistId) => {
+  const handleAssignLineVocalists = (songId, lineIds, action, vocalistIds) => {
     const target = songsRef.current.find((s) => s.id === songId);
     if (!target) return;
-    const lines = (target.lyricsState?.lines || []).map((ln) => {
-      if (ln.id !== lineId) return ln;
-      const nextVoc = ln.vocalistId === vocalistId ? null : vocalistId;
-      return { ...ln, vocalistId: nextVoc };
-    });
+    const targets = Array.isArray(lineIds) ? lineIds : [lineIds];
+    const lines = applyVocalistActionToLines(target.lyricsState?.lines || [], targets, action, vocalistIds);
     setSongs((prev) =>
       prev.map((s) => (s.id === songId ? { ...s, lyricsState: { ...s.lyricsState, lines } } : s))
     );
@@ -1026,9 +1155,10 @@ export function StudioPage({ user, onLogout }) {
     const target = songsRef.current.find((s) => s.id === songId);
     if (!target) return;
     const nextVocalists = (target.vocalists || []).filter((v) => v.id !== vocalistId);
-    const lines = (target.lyricsState?.lines || []).map((ln) =>
-      ln.vocalistId === vocalistId ? { ...ln, vocalistId: null } : ln
-    );
+    const lines = (target.lyricsState?.lines || []).map((ln) => {
+      const nextIds = getLineVocalistIds(ln).filter((id) => id !== vocalistId);
+      return withLineVocalistIds(ln, nextIds);
+    });
     setSongs((prev) =>
       prev.map((s) =>
         s.id === songId
@@ -1049,8 +1179,19 @@ export function StudioPage({ user, onLogout }) {
     });
   };
 
-  const handleGoLive = (song) => {
-    showToast(`Sala Ao Vivo para "${song.title}" entra na Fase 3 (WebSocket).`);
+  const handleOpenShareRoom = async (song) => {
+    if (!song) return;
+    try {
+      let code = song.shareCode;
+      if (!code) {
+        const res = await ensureShareCodeApi(song.id);
+        code = res.shareCode;
+        setSongs((prev) => prev.map((s) => (s.id === song.id ? { ...s, shareCode: code } : s)));
+      }
+      setShareModal({ songId: song.id, title: song.title, artist: song.artist, shareCode: code });
+    } catch (err) {
+      showToast(err?.message || 'Não foi possível gerar link da sala.');
+    }
   };
 
   // Simulação visual DEV-only (não persiste no PostgreSQL para preservar histórico real)
@@ -1160,11 +1301,12 @@ export function StudioPage({ user, onLogout }) {
           onUpdateSpeedTrainer={(patch) => setSpeedTrainer((st) => ({ ...st, ...patch }))}
           onSearchLyrics={handleSearchLyrics}
           onSelectLyricsMatch={handleSelectLyricsMatch}
-          onAssignLineVocalist={handleAssignLineVocalist}
+          onAssignLineVocalists={handleAssignLineVocalists}
           onAddVocalist={handleAddVocalist}
           onRenameVocalist={handleRenameVocalist}
           onRemoveVocalist={handleRemoveVocalist}
-          onGoLive={handleGoLive}
+          onGoLive={handleOpenShareRoom}
+          onOpenShareRoom={handleOpenShareRoom}
           stemsLoading={stemsLoading}
           stemsReady={stemsReadyForId === selectedSong?.id}
           stemMix={stemMix}
@@ -1181,6 +1323,53 @@ export function StudioPage({ user, onLogout }) {
           onPractice={import.meta.env.DEV ? handlePracticeDev : undefined}
           onForget={import.meta.env.DEV ? handleForgetDev : undefined}
         />
+      )}
+      {shareModal && (
+        <div className="shareModalBackdrop" onClick={() => setShareModal(null)}>
+          <div className="shareModalCard" onClick={(e) => e.stopPropagation()}>
+            <div className="shareModalHead">
+              <div>
+                <div className="panelEyebrow">SALA DA BANDA · CELULAR & AO VIVO</div>
+                <h3>{shareModal.title}</h3>
+                <div className="sub">{shareModal.artist}</div>
+              </div>
+              <button type="button" className="iconBtn" onClick={() => setShareModal(null)} aria-label="Fechar modal">
+                ×
+              </button>
+            </div>
+            <div className="shareCodeHero">
+              <span className="shareCodeLabel">CÓDIGO DA SALA</span>
+              <strong className="shareCodeValue">{shareModal.shareCode}</strong>
+            </div>
+            <div className="shareUrlBox">
+              <code>{`${window.location.origin}/room/${shareModal.shareCode}`}</code>
+            </div>
+            <div className="shareModalActions">
+              <button
+                type="button"
+                className="action primary"
+                onClick={() => {
+                  const url = `${window.location.origin}/room/${shareModal.shareCode}`;
+                  navigator.clipboard?.writeText(url).catch(() => {});
+                  showToast('Link da sala copiado! Envie no grupo da banda.');
+                }}
+              >
+                Copiar Link
+              </button>
+              <a
+                className="action"
+                href={`/room/${shareModal.shareCode}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Abrir Sala ↗
+              </a>
+            </div>
+            <p className="shareHint">
+              Cada vocalista escolhe sua voz pelo celular e marca suas partes sem conflito. Quando você der Play aqui no estúdio, a letra acompanha ao vivo na sala!
+            </p>
+          </div>
+        </div>
       )}
       <Toast
         toast={toast}

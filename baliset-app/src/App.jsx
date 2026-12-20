@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { LoginPage } from './pages/LoginPage.jsx';
-import { StudioPage } from './pages/StudioPage.jsx';
+import { RoomPage } from './pages/RoomPage.jsx';
 import { getAuthToken, onUnauthorized } from './services/apiClient.js';
 import { fetchCurrentUser, logoutAccount } from './services/authService.js';
+
+const StudioPage = lazy(() =>
+  import('./pages/StudioPage.jsx').then((mod) => ({ default: mod.StudioPage }))
+);
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -51,9 +55,24 @@ export default function App() {
           path="/login"
           element={user ? <Navigate to="/app" replace /> : <LoginPage onAuthenticated={setUser} />}
         />
+        <Route path="/room/:code" element={<RoomPage />} />
         <Route
           path="/app"
-          element={user ? <StudioPage user={user} onLogout={handleLogout} /> : <Navigate to="/login" replace />}
+          element={
+            user ? (
+              <Suspense
+                fallback={
+                  <div className="authCheckingShell">
+                    <div className="authCheckingText">CARREGANDO ESTÚDIO DE ARRAKIS...</div>
+                  </div>
+                }
+              >
+                <StudioPage user={user} onLogout={handleLogout} />
+              </Suspense>
+            ) : (
+              <Navigate to="/login" replace />
+            )
+          }
         />
         <Route path="/" element={<Navigate to={user ? '/app' : '/login'} replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />

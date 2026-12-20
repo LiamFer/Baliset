@@ -1,7 +1,7 @@
 import { pickBalancedMorphology } from '../engine/dunes.js';
 import { hash } from '../engine/noise.js';
 import { apiFetch } from './apiClient.js';
-import { DEFAULT_VOCALISTS } from './lyricsService.js';
+import { DEFAULT_VOCALISTS, normalizeLinesList } from './lyricsService.js';
 
 function cloneVocalists(list) {
   const base = Array.isArray(list) && list.length ? list : DEFAULT_VOCALISTS;
@@ -28,6 +28,7 @@ export function normalizeSongFromApi(raw) {
     duneSeed: raw.duneSeed ?? undefined,
     youtubeUrl: raw.youtubeUrl || null,
     youtubeId: raw.youtubeId || null,
+    shareCode: raw.shareCode || null,
     audioState: raw.audioState
       ? {
           status: raw.audioState.status || 'NONE',
@@ -43,7 +44,7 @@ export function normalizeSongFromApi(raw) {
       source: lyricsState.source || 'LRCLIB',
       selectedMatchId: lyricsState.selectedMatchId ?? null,
       isSynced: Boolean(lyricsState.isSynced),
-      lines,
+      lines: normalizeLinesList(lines),
       matches: [],
       error: null,
     },

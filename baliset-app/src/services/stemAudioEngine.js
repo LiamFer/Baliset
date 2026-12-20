@@ -72,7 +72,7 @@ export function createStemAudioEngine() {
   }
 
   function computePlaybackTime() {
-    if (!playing || !ctx || !loadedBuffers.size) return null;
+    if (!playing || !ctx || ctx.state !== 'running' || !loadedBuffers.size) return null;
     const elapsed = Math.max(0, ctx.currentTime - anchorCtxTime);
     return anchorOffset + elapsed * anchorSpeed;
   }
@@ -113,6 +113,11 @@ export function createStemAudioEngine() {
     getLoadedSongId: () => activeSongId,
     getMode: () => playMode,
     hasBuffers: () => loadedBuffers.size > 0,
+    isSuspended: () => Boolean(ctx && ctx.state !== 'running'),
+    unlock() {
+      const audioCtx = ensureContext();
+      return audioCtx.resume().then(() => audioCtx.state === 'running').catch(() => false);
+    },
     getPlaybackTime: () => computePlaybackTime(),
 
     async loadStems(songId, stemUrls) {
