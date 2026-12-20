@@ -300,6 +300,7 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
   const songEntries = [];
   let rockyMesas = [];
   let prevMesaBoxes = [];
+  let activeDecorFields = [];
   let introDune = null;
   let staticIndexed = false;
 
@@ -380,10 +381,13 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
       rockyMesas = nextMesas;
     }
 
-    // Filtra dunas decorativas distantes para nunca invadirem mÃºsicas ou mesas rochosas.
+    // Filtra dunas decorativas distantes para nunca invadirem músicas ou mesas rochosas.
     envBuckets.clear();
+    activeDecorFields = [];
     introDune = null;
     let bestIntroH = -1;
+    let fallbackIntroDune = null;
+    let bestFallbackDist = Infinity;
     for (const m of rockyMesas) {
       const bounds = boundsForField(m.field, m.x, m.z);
       m.bounds = bounds;
@@ -414,9 +418,15 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
         }
       }
       if (!blocked) {
-        if (Math.hypot(d.x, d.z) < 2000 && d.H > bestIntroH) {
+        activeDecorFields.push(d);
+        const dist = Math.hypot(d.x, d.z);
+        if (dist < 2000 && d.H > bestIntroH) {
           bestIntroH = d.H;
           introDune = d;
+        }
+        if (dist < bestFallbackDist) {
+          bestFallbackDist = dist;
+          fallbackIntroDune = d;
         }
         insertIntoBuckets(envBuckets, {
           field: d.field,
@@ -426,6 +436,9 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
           bounds: boundsForField(d.field, d.x, d.z),
         });
       }
+    }
+    if (!introDune && fallbackIntroDune) {
+      introDune = fallbackIntroDune;
     }
 
     songBuckets.clear();
@@ -909,6 +922,7 @@ export function createTerrainSystem(scene, desertMaterial, worldSeed = 0) {
     getMountains: () => mountainFields,
     getIntroDune: () => introDune,
     getDecorDunes: () => decorFields,
+    getActiveDecorDunes: () => activeDecorFields,
     getChunkMeshAt,
     isPointNearMesa,
     rebuildFieldIndex,

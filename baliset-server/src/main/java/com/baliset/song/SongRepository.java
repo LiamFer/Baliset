@@ -15,5 +15,6 @@ public interface SongRepository extends JpaRepository<Song, UUID> {
     @EntityGraph(attributePaths = {"passages", "lyrics", "audioAsset"})
     Optional<Song> findByIdAndUserId(UUID id, UUID userId);
 
+    @EntityGraph(attributePaths = {"lyrics", "user"})
     List<Song> findAllByAudioAssetId(UUID audioAssetId);
 }

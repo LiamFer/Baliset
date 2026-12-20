@@ -18,6 +18,6 @@ RUN pip install torch torchaudio --index-url https://download.pytorch.org/whl/cp
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY config.py pipeline.py worker.py ./
+COPY config.py pipeline.py aligner.py worker.py ./
 
 CMD ["python", "-u", "worker.py"]

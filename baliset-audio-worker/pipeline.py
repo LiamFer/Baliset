@@ -2,7 +2,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 import boto3
 from botocore.client import Config
@@ -10,11 +10,12 @@ from botocore.exceptions import ClientError
 import librosa
 import numpy as np
 
+from aligner import fetch_lrclib_lines
 from config import settings
 
 
 def _run(cmd: list[str], err_prefix: str) -> str:
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "erro desconhecido").strip()
         if len(detail) > 360:
@@ -92,7 +93,35 @@ def detect_duration_and_bpm(wav_path: Path) -> Tuple[int, int]:
     return duration_sec, bpm
 
 
-def separate_and_encode_stems(wav_path: Path, job_dir: Path, model_name: str) -> Dict[str, Path]:
+def encode_and_upload_preview(wav_path: Path, youtube_id: str, job_dir: Path) -> str:
+    mp3_path = job_dir / "mix.mp3"
+    _run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(wav_path),
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "4",
+            str(mp3_path),
+        ],
+        "Falha ao gerar preview MP3",
+    )
+    s3 = _s3_client()
+    ensure_bucket(s3)
+    object_key = f"tracks/{youtube_id}/mix.mp3"
+    s3.upload_file(
+        str(mp3_path),
+        settings.minio_bucket,
+        object_key,
+        ExtraArgs={"ContentType": "audio/mpeg"},
+    )
+    return object_key
+
+
+def separate_and_encode_stems(wav_path: Path, job_dir: Path, model_name: str) -> Tuple[Dict[str, Path], Optional[Path]]:
     stems_root = job_dir / "stems"
     _run(
         [
@@ -120,9 +149,12 @@ def separate_and_encode_stems(wav_path: Path, job_dir: Path, model_name: str) ->
     encoded_dir = job_dir / "ogg"
     encoded_dir.mkdir(parents=True, exist_ok=True)
     result: Dict[str, Path] = {}
+    vocals_wav: Optional[Path] = None
 
     for stem_wav in wav_stems:
         stem_name = stem_wav.stem.lower()
+        if stem_name == "vocals":
+            vocals_wav = stem_wav
         ogg_path = encoded_dir / f"{stem_name}.ogg"
         _run(
             [
@@ -142,7 +174,7 @@ def separate_and_encode_stems(wav_path: Path, job_dir: Path, model_name: str) ->
         )
         result[stem_name] = ogg_path
 
-    return result
+    return result, vocals_wav
 
 
 def _s3_client():
@@ -179,14 +211,87 @@ def upload_stems_to_minio(youtube_id: str, stems: Dict[str, Path]) -> Dict[str, 
     return uploaded
 
 
-def process_audio_job(youtube_id: str, youtube_url: str, model_name: str, job_dir: Path) -> dict:
+def _run_aligner_subprocess(vocals_wav: Path, source_lines: list, model_name: str, job_dir: Path):
+    in_path = job_dir / "align_in.json"
+    out_path = job_dir / "align_out.json"
+    in_path.write_text(json.dumps(source_lines, ensure_ascii=False), encoding="utf-8")
+    try:
+        _run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("aligner.py")),
+                "--vocals",
+                str(vocals_wav),
+                "--input",
+                str(in_path),
+                "--output",
+                str(out_path),
+                "--model",
+                model_name,
+            ],
+            "Falha no alinhamento vocal",
+        )
+        if not out_path.exists():
+            return None
+        parsed = json.loads(out_path.read_text(encoding="utf-8"))
+        return parsed if isinstance(parsed, list) and len(parsed) > 0 else None
+    except Exception as exc:
+        print(f"[pipeline] Aviso: alinhamento em subprocesso falhou ({exc})")
+        return None
+
+
+def process_audio_job(
+    youtube_id: str,
+    youtube_url: str,
+    model_name: str,
+    job_dir: Path,
+    title: str = "",
+    artist: str = "",
+    on_preview: Optional[Callable[[dict], None]] = None,
+    lyrics_loader: Optional[Callable[[], Optional[dict]]] = None,
+) -> dict:
     job_dir.mkdir(parents=True, exist_ok=True)
     wav_path = download_youtube_wav(youtube_url, job_dir)
     duration_sec, bpm = detect_duration_and_bpm(wav_path)
-    stems = separate_and_encode_stems(wav_path, job_dir, model_name)
+
+    try:
+        mix_key = encode_and_upload_preview(wav_path, youtube_id, job_dir)
+        if on_preview:
+            on_preview({"bpm": bpm, "durationSec": duration_sec, "mixKey": mix_key})
+    except Exception as exc:
+        print(f"[pipeline] Aviso: preview MP3 falhou ({exc}), seguindo para separação.")
+
+    stems, vocals_wav = separate_and_encode_stems(wav_path, job_dir, model_name)
     stem_keys = upload_stems_to_minio(youtube_id, stems)
+
+    source_lines = []
+    lyrics_source = "LRCLIB"
+    ctx_title = title
+    ctx_artist = artist
+    if lyrics_loader:
+        ctx = lyrics_loader()
+        if isinstance(ctx, dict):
+            ctx_title = str(ctx.get("title") or ctx_title or "")
+            ctx_artist = str(ctx.get("artist") or ctx_artist or "")
+            if isinstance(ctx.get("lines"), list) and ctx["lines"]:
+                source_lines = ctx["lines"]
+                lyrics_source = "SAVED"
+
+    if not source_lines and ctx_title:
+        source_lines, lyrics_source = fetch_lrclib_lines(ctx_title, ctx_artist, duration_sec)
+
+    aligned_lines = None
+    if vocals_wav is not None and source_lines:
+        print(f"[pipeline] Alinhando {len(source_lines)} versos ao vocal isolado ({settings.whisper_model})...")
+        aligned_lines = _run_aligner_subprocess(vocals_wav, source_lines, settings.whisper_model, job_dir)
+        if aligned_lines:
+            lyrics_source = f"{lyrics_source}+WHISPER"
+            print(f"[pipeline] Alinhamento vocal concluído ({len(aligned_lines)} linhas).")
+
     return {
         "bpm": bpm,
         "durationSec": duration_sec,
         "stems": stem_keys,
+        "alignedLines": aligned_lines,
+        "lyricsSource": lyrics_source if aligned_lines else None,
     }

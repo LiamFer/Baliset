@@ -176,6 +176,7 @@ export function createSandwormInstance(A, dustCloudTex, worldTerrainHeight, owne
   root.add(bodyMesh);
 
   const head = new THREE.Group();
+  head.position.set(0, -500, 0);
   const headMat = new THREE.MeshStandardMaterial({ color: cPlate.clone(), roughness: 0.76, metalness: 0.15 });
   const cowl = new THREE.Mesh(A.cowlGeo, headMat);
   cowl.userData.sharedGeo = true;
@@ -491,11 +492,11 @@ export function updateSandworm(A, sw, dt, elapsed, camera, frustum, sunTargetSna
     cascadePow = 0,
     headS = -50;
   let spineUpdated = false;
+  let shouldShow = false;
 
   if (sw.isElder) {
-    // Ancião serpentina continuamente em múltiplas ondas dorsais colossais ao longo de 2,6km do horizonte
+    // Ancião: avança rasgando a areia com o dorso e ergue o pescoço colossal acima das montanhas
     if (phase < 0.16) {
-      sw.root.visible = false;
       const t = phase / 0.16;
       const travel = (t - 1.0) * 950;
       const wx = sw.originX + ca * travel;
@@ -505,7 +506,6 @@ export function updateSandworm(A, sw, dt, elapsed, camera, frustum, sunTargetSna
       sw.craterB.set(0, 0, 0, 0);
       entryPow = 0.4 + 0.85 * bulge;
     } else if (phase < 0.88) {
-      sw.root.visible = true;
       const t = (phase - 0.16) / 0.72;
       headS = mix(-60, arcSpan + bodyLen + 110, t);
       const tailS = headS - bodyLen;
@@ -522,6 +522,7 @@ export function updateSandworm(A, sw, dt, elapsed, camera, frustum, sunTargetSna
       sw.cowl.castShadow = false;
 
       if (inFrustum) {
+        shouldShow = true;
         // Corpo rente ao chão: dorso encouroçado rasga a superfície (nunca flutua) e só o pescoço se ergue
         const R0 = sw.ringRadii[10];
         const riseMax = sw.elderRiseMax || 700;
@@ -557,14 +558,12 @@ export function updateSandworm(A, sw, dt, elapsed, camera, frustum, sunTargetSna
         spineUpdated = true;
       }
     } else {
-      sw.root.visible = false;
       const t = (phase - 0.88) / 0.12;
       sw.craterA.set(0, 0, 0, 0);
       sw.craterB.set(offX + exitX, offZ + exitZ, (1 - t) * 0.65, 1);
       exitPow = (1 - t) * 0.45;
     }
   } else if (phase < 0.28) {
-    sw.root.visible = false;
     const t = phase / 0.28;
     const travel = (t - 1.0) * 145 * sw.lengthScale;
     const wx = sw.originX + ca * travel;
@@ -574,7 +573,6 @@ export function updateSandworm(A, sw, dt, elapsed, camera, frustum, sunTargetSna
     sw.craterB.set(0, 0, 0, 0);
     entryPow = bulge * 0.55;
   } else if (phase < 0.88) {
-    sw.root.visible = true;
     const t = (phase - 0.28) / 0.6;
     headS = mix(-6, arcSpan + bodyLen + 14, t);
     const tailS = headS - bodyLen;
@@ -591,6 +589,7 @@ export function updateSandworm(A, sw, dt, elapsed, camera, frustum, sunTargetSna
     sw.cowl.castShadow = nearSun;
 
     if (inFrustum || nearSun) {
+      shouldShow = true;
       for (let i = 0; i < A.RING_COUNT; i++) {
         const sVal = headS - (i / (A.RING_COUNT - 1)) * bodyLen;
         const u = sVal / arcSpan;
@@ -604,12 +603,13 @@ export function updateSandworm(A, sw, dt, elapsed, camera, frustum, sunTargetSna
       spineUpdated = true;
     }
   } else {
-    sw.root.visible = false;
     const t = (phase - 0.88) / 0.12;
     sw.craterA.set(0, 0, 0, 0);
     sw.craterB.set(offX + exitX, offZ + exitZ, (1 - t) * 0.55, 1);
     exitPow = (1 - t) * 0.25;
   }
+
+  sw.root.visible = shouldShow;
 
   if (spineUpdated) {
     for (let i = 0; i < A.RING_COUNT; i++) {

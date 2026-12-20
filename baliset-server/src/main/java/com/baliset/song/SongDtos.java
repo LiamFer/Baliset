@@ -98,6 +98,7 @@ public final class SongDtos {
     public record AudioStateDto(
             String status,
             String model,
+            boolean hasPreview,
             String errorMessage
     ) {}
 
@@ -147,13 +148,12 @@ public final class SongDtos {
             );
 
             AudioAsset asset = s.getAudioAsset();
+            boolean hasPreview = asset != null
+                    && asset.getStemsJson() != null
+                    && asset.getStemsJson().containsKey("mix");
             AudioStateDto audioDto = asset != null
-                    ? new AudioStateDto(asset.getStatus().name(), asset.getModelName(), asset.getErrorMessage())
-                    : new AudioStateDto(
-                            s.getYoutubeId() != null && !s.getYoutubeId().isBlank() ? "NONE" : "NONE",
-                            "htdemucs_6s",
-                            null
-                    );
+                    ? new AudioStateDto(asset.getStatus().name(), asset.getModelName(), hasPreview, asset.getErrorMessage())
+                    : new AudioStateDto("NONE", "htdemucs_6s", false, null);
 
             return new SongResponse(
                     s.getId(),

@@ -54,7 +54,11 @@ export function StudioPage({ user, onLogout }) {
   const [soloStem, setSoloStem] = useState(null);
   const [currentPassageIndex, setCurrentPassageIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
+  const playingRef = useRef(false);
+  playingRef.current = playing;
   const [speed, setSpeed] = useState(1);
+  const speedRef = useRef(1);
+  speedRef.current = speed;
   const [time, setTime] = useState(0);
   const timeRef = useRef(0);
   timeRef.current = time;
@@ -66,7 +70,7 @@ export function StudioPage({ user, onLogout }) {
   const [solarAuto, setSolarAuto] = useState(false);
   const [indexOpen, setIndexOpen] = useState(false);
   const [immersed, setImmersed] = useState(false);
-  const [toast, setToast] = useState({ message: '', visible: false });
+  const [toast, setToast] = useState({ visible: false, kind: 'info', badge: '', title: '', subtitle: '' });
 
   // Metrônomo Web Audio, Count-in e Speed Trainer
   const [metronomeOn, setMetronomeOn] = useState(false);
@@ -78,12 +82,29 @@ export function StudioPage({ user, onLogout }) {
   const player = useMemo(() => createPlayerAdapter(engineRef), []);
   const selectedSong = useMemo(() => songs.find((s) => s.id === selectedId) || null, [songs, selectedId]);
 
-  const showToast = useCallback((message) => {
-    setToast({ message, visible: true });
+  const showToast = useCallback((arg) => {
+    const isObj = arg && typeof arg === 'object';
+    const next = isObj
+      ? {
+          visible: true,
+          kind: arg.kind || 'info',
+          badge: arg.badge || '',
+          title: arg.title || '',
+          subtitle: arg.subtitle || '',
+        }
+      : {
+          visible: true,
+          kind: 'info',
+          badge: '',
+          title: String(arg || ''),
+          subtitle: '',
+        };
+    const duration = isObj && arg.duration ? arg.duration : isObj ? 5500 : 2600;
+    setToast(next);
     clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => {
       setToast((prev) => ({ ...prev, visible: false }));
-    }, 2600);
+    }, duration);
   }, []);
 
   const cancelCountIn = useCallback(() => {
@@ -226,6 +247,11 @@ export function StudioPage({ user, onLogout }) {
       onLoopWrap: () => {
         if (onLoopWrapRef.current) onLoopWrapRef.current();
       },
+      onSongEnd: () => {
+        stemEngineRef.current?.seek(0, playingRef.current, speedRef.current);
+      },
+      getAudioTime: (songId) =>
+        stemEngineRef.current?.getLoadedSongId() === songId ? stemEngineRef.current.getPlaybackTime() : null,
       onSolarHourUpdate: (nextHour) => {
         setSolarHour(nextHour);
       },
@@ -241,17 +267,19 @@ export function StudioPage({ user, onLogout }) {
     });
 
     engineRef.current = engine;
-    engine.syncSongs([]);
-    engine.start();
 
     fetchSongs()
       .then((loadedSongs) => {
         if (cancelled) return;
         setSongs(loadedSongs);
         engine.syncSongs(loadedSongs);
+        engine.start();
       })
       .catch((err) => {
-        if (!cancelled) showToast(err?.message || 'Erro ao carregar territórios.');
+        if (cancelled) return;
+        engine.syncSongs([]);
+        engine.start();
+        showToast(err?.message || 'Erro ao carregar territórios.');
       });
 
     return () => {
@@ -360,6 +388,17 @@ export function StudioPage({ user, onLogout }) {
           const next = prev.map((s) => {
             if (s.id !== payload.songId) return s;
             matchedTitle = s.title;
+            const hasAligned = Array.isArray(payload.alignedLines) && payload.alignedLines.length > 0;
+            const nextLyricsState = hasAligned
+              ? {
+                  ...s.lyricsState,
+                  status: 'ready',
+                  source: payload.lyricsSource || s.lyricsState?.source || 'WHISPER',
+                  isSynced: true,
+                  lines: payload.alignedLines,
+                  error: null,
+                }
+              : s.lyricsState;
             return {
               ...s,
               bpm: payload.bpm || s.bpm,
@@ -367,8 +406,10 @@ export function StudioPage({ user, onLogout }) {
               audioState: {
                 status: payload.status || s.audioState?.status || 'NONE',
                 model: payload.model || s.audioState?.model || 'htdemucs_6s',
+                hasPreview: Boolean(payload.hasPreview),
                 errorMessage: payload.errorMessage || null,
               },
+              lyricsState: nextLyricsState,
             };
           });
           if (engineRef.current) {
@@ -377,10 +418,33 @@ export function StudioPage({ user, onLogout }) {
           return next;
         });
 
-        if (payload.type === 'AUDIO_READY') {
-          showToast(`6 faixas prontas para “${matchedTitle || 'música'}”!`);
+        const songLabel = matchedTitle ? `“${matchedTitle}”` : 'Música';
+        if (payload.type === 'AUDIO_PREVIEW_READY') {
+          showToast({
+            kind: 'preview',
+            badge: 'Áudio MP3 pronto',
+            title: songLabel,
+            subtitle: 'Já é possível dar Play agora enquanto a IA separa os 6 instrumentos.',
+            duration: 5800,
+          });
+        } else if (payload.type === 'AUDIO_READY') {
+          showToast({
+            kind: 'ready',
+            badge: payload.alignedLines?.length ? '6 faixas + Letra sincronizada' : '6 faixas prontas',
+            title: songLabel,
+            subtitle: payload.alignedLines?.length
+              ? 'Mixer de 6 instrumentos e letra alinhada ao vocal liberados.'
+              : 'Mixer completo de 6 instrumentos liberado.',
+            duration: 6200,
+          });
         } else if (payload.type === 'AUDIO_FAILED') {
-          showToast(`Falha ao separar faixas de “${matchedTitle || 'música'}”.`);
+          showToast({
+            kind: 'error',
+            badge: 'Falha no áudio',
+            title: songLabel,
+            subtitle: payload.errorMessage || 'Não foi possível processar as faixas do YouTube.',
+            duration: 5200,
+          });
         }
       } catch {
         // Ignora payload inválido
@@ -388,6 +452,7 @@ export function StudioPage({ user, onLogout }) {
     };
 
     es.addEventListener('audio-status', handleAudioEvent);
+    es.addEventListener('audio-preview', handleAudioEvent);
     es.addEventListener('audio-ready', handleAudioEvent);
     es.addEventListener('audio-failed', handleAudioEvent);
 
@@ -396,28 +461,34 @@ export function StudioPage({ user, onLogout }) {
     };
   }, [user?.id, showToast]);
 
-  // Carrega e decodifica os 6 stems do MinIO quando a música selecionada estiver READY
+  // Carrega MP3 normal assim que preview ficar pronto e evolui sem corte para os 6 stems quando READY
   useEffect(() => {
     const engine = stemEngineRef.current;
     if (!engine) return undefined;
 
     const songId = selectedSong?.id;
     const status = selectedSong?.audioState?.status;
-    if (!songId || status !== 'READY') {
+    const hasPreview = Boolean(selectedSong?.audioState?.hasPreview);
+    const wantedMode = status === 'READY' ? 'stems' : hasPreview ? 'preview' : 'none';
+
+    if (!songId || wantedMode === 'none') {
       engine.clear();
       setStemsLoading(false);
       setStemsReadyForId(null);
       return undefined;
     }
 
-    if (engine.getLoadedSongId() === songId && engine.hasBuffers()) {
+    if (engine.getLoadedSongId() === songId && engine.hasBuffers() && engine.getMode() === wantedMode) {
       setStemsReadyForId(songId);
       return undefined;
     }
 
     let cancelled = false;
+    const keepingPreviewPlaying = engine.getLoadedSongId() === songId && engine.hasBuffers();
     setStemsLoading(true);
-    setStemsReadyForId(null);
+    if (!keepingPreviewPlaying) {
+      setStemsReadyForId(null);
+    }
 
     fetchSongStemsApi(songId)
       .then((res) => {
@@ -428,7 +499,7 @@ export function StudioPage({ user, onLogout }) {
         if (!cancelled && ok) setStemsReadyForId(songId);
       })
       .catch(() => {
-        if (!cancelled) setStemsReadyForId(null);
+        if (!cancelled && !keepingPreviewPlaying) setStemsReadyForId(null);
       })
       .finally(() => {
         if (!cancelled) setStemsLoading(false);
@@ -437,7 +508,7 @@ export function StudioPage({ user, onLogout }) {
     return () => {
       cancelled = true;
     };
-  }, [selectedSong?.id, selectedSong?.audioState?.status]);
+  }, [selectedSong?.id, selectedSong?.audioState?.status, selectedSong?.audioState?.hasPreview]);
 
   // Mantém ganhos (mute/solo/volume), velocidade e play/pause dos stems sincronizados
   useEffect(() => {
@@ -452,11 +523,11 @@ export function StudioPage({ user, onLogout }) {
     const engine = stemEngineRef.current;
     if (!engine) return;
     if (playing && stemsReadyForId === selectedId && engine.hasBuffers()) {
-      engine.play(timeRef.current, speed);
+      engine.play(timeRef.current, speedRef.current);
     } else {
       engine.pause();
     }
-  }, [playing, stemsReadyForId, selectedId, speed]);
+  }, [playing, stemsReadyForId, selectedId]);
 
   useEffect(() => () => {
     stemEngineRef.current?.dispose();
@@ -1111,7 +1182,13 @@ export function StudioPage({ user, onLogout }) {
           onForget={import.meta.env.DEV ? handleForgetDev : undefined}
         />
       )}
-      <Toast message={toast.message} visible={toast.visible} />
+      <Toast
+        toast={toast}
+        onDismiss={() => {
+          clearTimeout(toastTimerRef.current);
+          setToast((prev) => ({ ...prev, visible: false }));
+        }}
+      />
     </div>
   );
 }

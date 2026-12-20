@@ -18,6 +18,7 @@ class Settings:
     internal_secret: str = os.getenv("BALISET_INTERNAL_SECRET", "baliset-internal-webhook-secret-dev-2026")
 
     demucs_model: str = os.getenv("DEMUCS_MODEL", "htdemucs_6s")
+    whisper_model: str = os.getenv("WHISPER_MODEL", "base")
     work_dir: str = os.getenv("WORK_DIR", os.path.join(tempfile.gettempdir(), "baliset-jobs"))
 
 

@@ -26,6 +26,16 @@ public class InternalAudioCallbackController {
     @Value("${baliset.audio.internal-secret}")
     private String internalSecret;
 
+    @GetMapping("/{jobId}/lyrics")
+    public AudioDtos.JobLyricsContextResponse getLyricsContext(
+            @PathVariable UUID jobId,
+            @RequestHeader(value = "X-Baliset-Timestamp", required = false) String timestamp,
+            @RequestHeader(value = "X-Baliset-Signature", required = false) String signature
+    ) {
+        verifySignature(jobId, timestamp, signature);
+        return audioJobService.getJobLyricsContext(jobId);
+    }
+
     @PostMapping("/{jobId}/started")
     public ResponseEntity<Void> started(
             @PathVariable UUID jobId,
@@ -34,6 +44,18 @@ public class InternalAudioCallbackController {
     ) {
         verifySignature(jobId, timestamp, signature);
         audioJobService.markJobStarted(jobId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{jobId}/preview")
+    public ResponseEntity<Void> previewReady(
+            @PathVariable UUID jobId,
+            @RequestHeader(value = "X-Baliset-Timestamp", required = false) String timestamp,
+            @RequestHeader(value = "X-Baliset-Signature", required = false) String signature,
+            @Valid @RequestBody AudioDtos.PreviewWebhookRequest req
+    ) {
+        verifySignature(jobId, timestamp, signature);
+        audioJobService.markPreviewReady(jobId, req);
         return ResponseEntity.noContent().build();
     }
 

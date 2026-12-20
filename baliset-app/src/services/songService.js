@@ -32,9 +32,10 @@ export function normalizeSongFromApi(raw) {
       ? {
           status: raw.audioState.status || 'NONE',
           model: raw.audioState.model || 'htdemucs_6s',
+          hasPreview: Boolean(raw.audioState.hasPreview),
           errorMessage: raw.audioState.errorMessage || null,
         }
-      : { status: 'NONE', model: 'htdemucs_6s', errorMessage: null },
+      : { status: 'NONE', model: 'htdemucs_6s', hasPreview: false, errorMessage: null },
     passages: Array.isArray(raw.passages) ? raw.passages.map((p) => ({ ...p })) : [],
     vocalists: cloneVocalists(raw.vocalists),
     lyricsState: {

@@ -36,6 +36,18 @@ def _signed_headers(job_id: str) -> dict:
     }
 
 
+def _get_signed(job_id: str, action: str) -> dict | None:
+    url = f"{settings.callback_base_url}/internal/audio-jobs/{job_id}/{action}"
+    try:
+        resp = requests.get(url, headers=_signed_headers(job_id), timeout=12)
+        if 200 <= resp.status_code < 300:
+            return resp.json()
+        print(f"[worker] Aviso: GET '{action}' retornou HTTP {resp.status_code} para job {job_id}")
+    except Exception as exc:
+        print(f"[worker] Aviso: erro ao buscar '{action}' para job {job_id}: {exc}")
+    return None
+
+
 def _post_callback(job_id: str, action: str, body: dict | None = None) -> None:
     url = f"{settings.callback_base_url}/internal/audio-jobs/{job_id}/{action}"
     last_err = None
@@ -62,15 +74,30 @@ def handle_payload(raw_json: str) -> None:
     youtube_id = str(data["youtubeId"])
     youtube_url = str(data["youtubeUrl"])
     model_name = str(data.get("model") or settings.demucs_model)
+    title = str(data.get("title") or "")
+    artist = str(data.get("artist") or "")
 
     job_dir = Path(settings.work_dir) / job_id
     print(f"[worker] Iniciando job={job_id} youtubeId={youtube_id} model={model_name}")
     _post_callback(job_id, "started")
 
     try:
-        result = process_audio_job(youtube_id, youtube_url, model_name, job_dir)
+        result = process_audio_job(
+            youtube_id,
+            youtube_url,
+            model_name,
+            job_dir,
+            title=title,
+            artist=artist,
+            on_preview=lambda payload: _post_callback(job_id, "preview", payload),
+            lyrics_loader=lambda: _get_signed(job_id, "lyrics"),
+        )
         _post_callback(job_id, "complete", result)
-        print(f"[worker] Concluído job={job_id} bpm={result['bpm']} dur={result['durationSec']}s stems={list(result['stems'].keys())}")
+        aligned_count = len(result.get("alignedLines") or [])
+        print(
+            f"[worker] Concluído job={job_id} bpm={result['bpm']} dur={result['durationSec']}s "
+            f"stems={list(result['stems'].keys())} aligned={aligned_count}"
+        )
     except Exception as exc:
         err_msg = str(exc).strip() or "Erro interno no processamento de áudio."
         print(f"[worker] Falhou job={job_id}: {err_msg}")

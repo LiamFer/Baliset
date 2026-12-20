@@ -149,6 +149,7 @@ export function SongPanel({
   if (!song) return null;
 
   const audioStatus = song.audioState?.status || 'NONE';
+  const hasPreview = Boolean(song.audioState?.hasPreview);
   const isAudioWorking = audioStatus === 'PENDING' || audioStatus === 'PROCESSING';
 
   const status =
@@ -506,6 +507,7 @@ export function SongPanel({
           >
             FAIXAS
             {isAudioWorking && <span className="tabPulseDot" aria-label="Processando" />}
+            {isAudioWorking && hasPreview && <small>MP3</small>}
             {audioStatus === 'READY' && <small>6</small>}
           </button>
         </div>
@@ -942,13 +944,24 @@ export function SongPanel({
               </div>
             )}
 
-            {isAudioWorking && (
+            {isAudioWorking && hasPreview && (
+              <div className="audioStatusBanner preview">
+                <span className="tabPulseDot" />
+                <span>
+                  {stemsLoading && !stemsReady
+                    ? 'Carregando áudio MP3 normal para o player...'
+                    : 'Áudio MP3 normal pronto! Dê Play acima enquanto a IA separa as 6 faixas.'}
+                </span>
+              </div>
+            )}
+
+            {isAudioWorking && !hasPreview && (
               <div className="audioStatusBanner working">
                 <span className="tabPulseDot" />
                 <span>
                   {audioStatus === 'PENDING'
                     ? 'Na fila do worker para baixar e separar...'
-                    : 'Separando Voz, Bateria, Baixo, Guitarra, Piano e Outros...'}
+                    : 'Baixando áudio do YouTube para liberar reprodução e separar 6 faixas...'}
                 </span>
               </div>
             )}

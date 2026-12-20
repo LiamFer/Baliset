@@ -270,13 +270,13 @@ void main(){
     sun.shadow.camera.updateProjectionMatrix();
   }
 
-  function setupIntroPose() {
-    // Usa duna natural independente do repertório do usuário (funciona igual com 0 ou 100 músicas, sem Thumpers extras perto)
+  function setupIntroPose(preserveTiming = false) {
+    // Usa duna natural ativa (nunca bloqueada por músicas/mesas) independente do repertório do usuário
     const introDune = terrain.getIntroDune();
-    const fallbackDunes = terrain.getDecorDunes();
+    const activeDunes = terrain.getActiveDecorDunes ? terrain.getActiveDecorDunes() : terrain.getDecorDunes();
     const sources = introDune
       ? [{ x: introDune.x, z: introDune.z, field: introDune.field }]
-      : fallbackDunes.slice(0, 4).map((d) => ({ x: d.x, z: d.z, field: d.field }));
+      : activeDunes.slice(0, 6).map((d) => ({ x: d.x, z: d.z, field: d.field }));
     if (!sources.length) {
       introActive = false;
       focusOverview(false);
@@ -350,14 +350,16 @@ void main(){
       return;
     }
 
-    // Raycast pontual (apenas 5 raios no único chunk vencedor) para colar o Thumper perfeitamente no triângulo da areia
+    // Raycast pontual por ponto para colar o Thumper perfeitamente no triângulo da areia mesmo em bordas de chunk
     const { wx, wz, sandY, camYGround } = bestSpot;
-    const chunkMesh = terrain.getChunkMeshAt(wx, wz);
     const groundRay = new THREE.Raycaster();
     const downDir = new THREE.Vector3(0, -1, 0);
     const snapRenderedY = (rx, rz, fallback) => {
+      const chMesh = terrain.getChunkMeshAt(rx, rz);
+      if (!chMesh) return fallback;
+      chMesh.updateMatrixWorld();
       groundRay.set(new THREE.Vector3(rx, 400, rz), downDir);
-      const hits = groundRay.intersectObject(chunkMesh, false);
+      const hits = groundRay.intersectObject(chMesh, false);
       return hits.length ? hits[0].point.y : fallback;
     };
 
@@ -375,7 +377,7 @@ void main(){
       heroThumper = null;
     }
 
-    heroThumper = createThumperMarker(outpostAssets, wx, collarMinY - 0.14, wz, 1.35);
+    heroThumper = createThumperMarker(outpostAssets, wx, collarMinY - 0.18, wz, 1.35);
     scene.add(heroThumper.root);
     introMark = heroThumper;
     introHeroWorld.set(wx, heroThumper.root.position.y, wz);
@@ -385,17 +387,19 @@ void main(){
 
     const camX = wx - fwd.x * 5.6 + right.x * 1.95;
     const camZ = wz - fwd.z * 5.6 + right.z * 1.95;
-    const camY = Math.max(introHeroWorld.y + 1.55, camYGround + 1.05);
+    const camY = Math.max(introHeroWorld.y + 1.48, camYGround + 1.0);
 
     introCamBase.set(camX, camY, camZ);
-    const lookDir = fwd.clone().setY(0.032).normalize();
+    const lookDir = fwd.clone().setY(0.018).normalize();
     introTargetBase.copy(introCamBase).addScaledVector(lookDir, 28);
 
     introActive = true;
-    introElapsed = 0.34;
-    introLastBeatIdx = -1;
-    introShockElapsed = 0.04;
-    heroThumper.triggerImpact();
+    if (!preserveTiming) {
+      introElapsed = 0.34;
+      introLastBeatIdx = -1;
+      introShockElapsed = 0.04;
+      heroThumper.triggerImpact();
+    }
     controls.enabled = false;
     fly = null;
 
@@ -646,6 +650,15 @@ void main(){
         harvesterSystem.sync(orderedSongs, routeSystem.getRoutes(), terrain.getMesas());
         ornithopterFleet.sync(orderedSongs, harvesterSystem.getEscortTargets());
         yardangSystem.sync(orderedSongs, terrain.getMesas(), terrain.worldTerrainHeight, terrain.getIntroDune());
+      }
+      if (introActive) {
+        setupIntroPose(true);
+      } else if (heroThumper) {
+        const groundAtHero = terrain.worldTerrainHeight(introHeroWorld.x, introHeroWorld.z);
+        if (Math.abs(heroThumper.root.position.y - (groundAtHero - 0.18)) > 0.4) {
+          heroThumper.root.position.y = groundAtHero - 0.18;
+          introHeroWorld.y = heroThumper.root.position.y;
+        }
       }
     }
   }
@@ -936,7 +949,12 @@ void main(){
 
     const selectedSong = selectedId ? engineSongs.get(selectedId) : null;
     if (selectedSong && playing) {
-      playTime += dt * speed;
+      const audioTime = callbacks.getAudioTime ? callbacks.getAudioTime(selectedSong.id) : null;
+      if (typeof audioTime === 'number' && Number.isFinite(audioTime) && audioTime >= 0) {
+        playTime = audioTime;
+      } else {
+        playTime += dt * speed;
+      }
       const activePass = currentPassageIndex >= 0 ? selectedSong.passages[currentPassageIndex] : null;
       if (activePass) {
         if (playTime >= activePass.b) {
@@ -945,6 +963,7 @@ void main(){
         }
       } else if (playTime >= selectedSong.dur) {
         playTime = 0;
+        if (callbacks.onSongEnd) callbacks.onSongEnd(selectedSong.id);
       }
       selectedSong.minutes += dt / 60;
       if (callbacks.onTimeUpdate) {
