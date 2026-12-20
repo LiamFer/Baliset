@@ -4,9 +4,25 @@ dist/
 dist-ssr/
 *.local
 
+# Java / Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.log
+
+# Env
+.env
+.env.*
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
 # OS / Editor
 .DS_Store
 Thumbs.db
+.idea/
+*.iml
 
 # Local reference / prototype files
 HANDOFF.md
