@@ -1,5 +1,7 @@
 package com.baliset.song;
 
+import com.baliset.audio.AudioDtos;
+import com.baliset.audio.AudioJobService;
 import com.baliset.auth.User;
 import com.baliset.auth.UserRepository;
 import com.baliset.common.ApiException;
@@ -24,6 +26,7 @@ public class SongService {
 
     private final SongRepository songRepository;
     private final UserRepository userRepository;
+    private final AudioJobService audioJobService;
 
     @Transactional(readOnly = true)
     public List<SongDtos.SongResponse> listUserSongs(UUID userId) {
@@ -71,6 +74,7 @@ public class SongService {
         song.setLyrics(lyrics);
 
         Song saved = songRepository.save(song);
+        audioJobService.attachOrEnqueue(saved, userId);
         return SongDtos.SongResponse.from(saved);
     }
 
@@ -93,6 +97,9 @@ public class SongService {
         if (req.youtubeId() != null) song.setYoutubeId(trimOrNull(req.youtubeId()));
 
         Song saved = songRepository.save(song);
+        if (req.youtubeId() != null || req.youtubeUrl() != null) {
+            audioJobService.attachOrEnqueue(saved, userId);
+        }
         return SongDtos.SongResponse.from(saved);
     }
 
@@ -146,6 +153,17 @@ public class SongService {
 
         Song saved = songRepository.save(song);
         return SongDtos.SongResponse.from(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public AudioDtos.StemsResponse getSongStems(UUID userId, UUID songId) {
+        return audioJobService.getSongStems(findOwnedSong(userId, songId));
+    }
+
+    @Transactional
+    public SongDtos.SongResponse reprocessAudio(UUID userId, UUID songId) {
+        Song updated = audioJobService.forceReprocess(findOwnedSong(userId, songId), userId);
+        return SongDtos.SongResponse.from(updated);
     }
 
     private Song findOwnedSong(UUID userId, UUID songId) {

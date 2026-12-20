@@ -1,5 +1,6 @@
 package com.baliset.song;
 
+import com.baliset.audio.AudioDtos;
 import com.baliset.auth.UserPrincipal;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -65,5 +66,21 @@ public class SongController {
             @Valid @RequestBody SongDtos.LyricsUpdateRequest req
     ) {
         return songService.updateLyrics(principal.id(), songId, req);
+    }
+
+    @GetMapping("/{songId}/stems")
+    public AudioDtos.StemsResponse getStems(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID songId
+    ) {
+        return songService.getSongStems(principal.id(), songId);
+    }
+
+    @PostMapping("/{songId}/reprocess")
+    public SongDtos.SongResponse reprocessAudio(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable UUID songId
+    ) {
+        return songService.reprocessAudio(principal.id(), songId);
     }
 }

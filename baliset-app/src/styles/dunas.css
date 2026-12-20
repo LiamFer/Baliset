@@ -1303,7 +1303,7 @@ button {
 /* Abas do SongPanel */
 .panelTabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
   padding: 3px;
   border: 1px solid rgba(242, 168, 29, 0.2);
@@ -2303,4 +2303,102 @@ button {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+.tabPulseDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #F2A81D;
+  box-shadow: 0 0 8px rgba(242, 168, 29, 0.85);
+  animation: balisetPulseDot 1.3s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes balisetPulseDot {
+  0%, 100% { opacity: 0.45; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+.audioStatusBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: 5px;
+  border: 1px solid rgba(242, 168, 29, 0.22);
+  background: rgba(20, 6, 6, 0.56);
+  font-size: 12px;
+  color: rgba(255, 236, 204, 0.88);
+}
+
+.audioStatusBanner.working {
+  justify-content: flex-start;
+  border-color: rgba(242, 168, 29, 0.38);
+}
+
+.audioStatusBanner.error {
+  border-color: rgba(235, 87, 87, 0.45);
+  color: #ffc5c5;
+}
+
+.stemMixerList {
+  display: grid;
+  gap: 7px;
+}
+
+.stemRow {
+  display: grid;
+  grid-template-columns: 112px 1fr 26px 26px;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(242, 168, 29, 0.16);
+  background: rgba(22, 7, 7, 0.55);
+  transition: opacity 0.16s ease;
+}
+
+.stemRow.dimmed {
+  opacity: 0.48;
+}
+
+.stemLabel {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #FFE7B8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stemVolSlider {
+  width: 100%;
+  accent-color: #F2A81D;
+  cursor: pointer;
+}
+
+.stemFlagBtn {
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid rgba(242, 168, 29, 0.26);
+  background: rgba(242, 168, 29, 0.08);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.stemFlagBtn.activeMute {
+  background: rgba(191, 73, 31, 0.55);
+  border-color: #F27B13;
+  color: #fff2dc;
+}
+
+.stemFlagBtn.activeSolo {
+  background: #F2A81D;
+  border-color: #F2A81D;
+  color: #3d0f0f;
 }

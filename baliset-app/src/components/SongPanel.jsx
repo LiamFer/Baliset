@@ -3,6 +3,7 @@ import { TUNINGS } from '../data/initialSongs.js';
 import { DUNE_LABELS } from '../engine/constants.js';
 import { clamp } from '../engine/noise.js';
 import { VOCALIST_PALETTE } from '../services/lyricsService.js';
+import { STEM_LABELS, STEM_ORDER } from '../services/stemAudioEngine.js';
 import { LyricsStageModal } from './LyricsStageModal.jsx';
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -74,6 +75,14 @@ export function SongPanel({
   onRenameVocalist,
   onRemoveVocalist,
   onGoLive,
+  stemsLoading,
+  stemsReady,
+  stemMix,
+  soloStem,
+  onChangeStemMix,
+  onToggleStemSolo,
+  onResetStemMix,
+  onReprocessAudio,
   onPractice,
   onForget,
 }) {
@@ -138,6 +147,9 @@ export function SongPanel({
   }, [activeTab, playing, activeLineIndex]);
 
   if (!song) return null;
+
+  const audioStatus = song.audioState?.status || 'NONE';
+  const isAudioWorking = audioStatus === 'PENDING' || audioStatus === 'PROCESSING';
 
   const status =
     song.minutes >= 120 && song.ago < 7
@@ -484,6 +496,17 @@ export function SongPanel({
             onClick={() => setActiveTab('lyrics')}
           >
             LETRA {lines.length > 0 && <small>{lines.length}</small>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'stems'}
+            className={`panelTab ${activeTab === 'stems' ? 'active' : ''}`}
+            onClick={() => setActiveTab('stems')}
+          >
+            FAIXAS
+            {isAudioWorking && <span className="tabPulseDot" aria-label="Processando" />}
+            {audioStatus === 'READY' && <small>6</small>}
           </button>
         </div>
 
@@ -890,6 +913,103 @@ export function SongPanel({
                   );
                 })}
               </div>
+            )}
+          </div>
+        )}
+
+        {/* ABA 4: FAIXAS (6 STEMS) */}
+        {activeTab === 'stems' && (
+          <div className="tabBody">
+            <div className="sectionLabel compactTop">
+              <span>Separador IA ({song.audioState?.model || 'htdemucs_6s'})</span>
+              {audioStatus === 'READY' && (
+                <button type="button" className="miniPillBtn" onClick={onResetStemMix}>
+                  Resetar mix
+                </button>
+              )}
+            </div>
+
+            {!song.youtubeUrl && audioStatus === 'NONE' && (
+              <div className="empty">Adicione um link do YouTube para baixar e separar as 6 faixas da música.</div>
+            )}
+
+            {song.youtubeUrl && audioStatus === 'NONE' && (
+              <div className="audioStatusBanner">
+                <span>Áudio ainda não processado.</span>
+                <button type="button" className="miniPillBtn active" onClick={() => onReprocessAudio(song.id)}>
+                  Separar 6 faixas
+                </button>
+              </div>
+            )}
+
+            {isAudioWorking && (
+              <div className="audioStatusBanner working">
+                <span className="tabPulseDot" />
+                <span>
+                  {audioStatus === 'PENDING'
+                    ? 'Na fila do worker para baixar e separar...'
+                    : 'Separando Voz, Bateria, Baixo, Guitarra, Piano e Outros...'}
+                </span>
+              </div>
+            )}
+
+            {audioStatus === 'FAILED' && (
+              <div className="audioStatusBanner error">
+                <span>{song.audioState?.errorMessage || 'Falha ao separar faixas do YouTube.'}</span>
+                <button type="button" className="miniPillBtn" onClick={() => onReprocessAudio(song.id)}>
+                  Tentar novamente
+                </button>
+              </div>
+            )}
+
+            {audioStatus === 'READY' && (
+              <>
+                {stemsLoading && !stemsReady ? (
+                  <div className="audioStatusBanner working">
+                    <span className="tabPulseDot" />
+                    <span>Carregando faixas do MinIO para o player...</span>
+                  </div>
+                ) : (
+                  <div className="stemMixerList">
+                    {STEM_ORDER.map((stemKey) => {
+                      const entry = stemMix?.[stemKey] || { vol: 1, muted: false };
+                      const isSolo = soloStem === stemKey;
+                      const isDimmed = (soloStem && !isSolo) || entry.muted;
+                      return (
+                        <div key={stemKey} className={`stemRow ${isDimmed ? 'dimmed' : ''}`}>
+                          <span className="stemLabel">{STEM_LABELS[stemKey] || stemKey}</span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1.25}
+                            step={0.05}
+                            value={entry.vol}
+                            className="stemVolSlider"
+                            aria-label={`Volume ${STEM_LABELS[stemKey] || stemKey}`}
+                            onChange={(e) => onChangeStemMix(stemKey, { vol: Number(e.target.value), muted: false })}
+                          />
+                          <button
+                            type="button"
+                            className={`stemFlagBtn ${entry.muted ? 'activeMute' : ''}`}
+                            title="Mutar faixa"
+                            onClick={() => onChangeStemMix(stemKey, { muted: !entry.muted })}
+                          >
+                            M
+                          </button>
+                          <button
+                            type="button"
+                            className={`stemFlagBtn ${isSolo ? 'activeSolo' : ''}`}
+                            title="Solar faixa"
+                            onClick={() => onToggleStemSolo(stemKey)}
+                          >
+                            S
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

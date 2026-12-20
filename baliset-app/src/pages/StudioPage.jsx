@@ -10,16 +10,20 @@ import { Toast } from '../components/Toast.jsx';
 import { createDuneEngine } from '../engine/DuneEngine.js';
 import { clamp } from '../engine/noise.js';
 import { DEFAULT_SOLAR_HOUR } from '../engine/solar.js';
+import { getAuthToken } from '../services/apiClient.js';
 import { parseLrc, parsePlainLyrics, searchLrclibLyrics, VOCALIST_PALETTE } from '../services/lyricsService.js';
 import { playMetronomeClick } from '../services/metronomeService.js';
 import { createPlayerAdapter } from '../services/playerAdapter.js';
+import { createDefaultStemMix, createStemAudioEngine } from '../services/stemAudioEngine.js';
 import {
   createSongApi,
   deleteSongApi,
   fetchSongs,
+  fetchSongStemsApi,
   parseSongInput,
   pingPracticeSessionApi,
   replacePassagesApi,
+  reprocessSongAudioApi,
   saveLyricsApi,
   startPracticeSessionApi,
   stopPracticeSessionApi,
@@ -35,11 +39,19 @@ export function StudioPage({ user, onLogout }) {
   const bpmDebounceRef = useRef(null);
   const lyricsDebounceRef = useRef(null);
   const activeSessionRef = useRef(null);
+  const stemEngineRef = useRef(null);
+  if (!stemEngineRef.current && typeof window !== 'undefined') {
+    stemEngineRef.current = createStemAudioEngine();
+  }
 
   const [songs, setSongs] = useState([]);
   const songsRef = useRef([]);
   songsRef.current = songs;
   const [selectedId, setSelectedId] = useState(null);
+  const [stemsLoading, setStemsLoading] = useState(false);
+  const [stemsReadyForId, setStemsReadyForId] = useState(null);
+  const [stemMix, setStemMix] = useState(() => createDefaultStemMix());
+  const [soloStem, setSoloStem] = useState(null);
   const [currentPassageIndex, setCurrentPassageIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -173,6 +185,11 @@ export function StudioPage({ user, onLogout }) {
 
   useEffect(() => {
     onLoopWrapRef.current = () => {
+      const loopStart = currentPassageIndex >= 0 && selectedSong?.passages?.[currentPassageIndex]
+        ? selectedSong.passages[currentPassageIndex].a
+        : 0;
+      stemEngineRef.current?.seek(loopStart, playing && !countInEnabled, speed);
+
       if (speedTrainer.enabled && speed < 1) {
         const nextCount = speedTrainer.loopCount + 1;
         if (nextCount >= speedTrainer.everyLoops) {
@@ -188,7 +205,7 @@ export function StudioPage({ user, onLogout }) {
         startCountInThenPlay(selectedSong.bpm, speed);
       }
     };
-  }, [speedTrainer, speed, countInEnabled, selectedSong, showToast, startCountInThenPlay]);
+  }, [speedTrainer, speed, countInEnabled, selectedSong, currentPassageIndex, playing, showToast, startCountInThenPlay]);
 
   // Monta o motor 3D com a worldSeed exclusiva do usuário e carrega suas músicas do backend.
   useEffect(() => {
@@ -327,6 +344,125 @@ export function StudioPage({ user, onLogout }) {
     });
   }, [playing, speed, currentPassageIndex, selectedSong?.bpm, metronomeOn, player]);
 
+  // Escuta notificações SSE do backend quando stems ficam prontos ou falham
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    const token = getAuthToken();
+    if (!token) return undefined;
+
+    const es = new EventSource(`/api/events/stream?token=${encodeURIComponent(token)}`);
+    const handleAudioEvent = (ev) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (!payload?.songId) return;
+        let matchedTitle = null;
+        setSongs((prev) => {
+          const next = prev.map((s) => {
+            if (s.id !== payload.songId) return s;
+            matchedTitle = s.title;
+            return {
+              ...s,
+              bpm: payload.bpm || s.bpm,
+              dur: payload.durationSec || s.dur,
+              audioState: {
+                status: payload.status || s.audioState?.status || 'NONE',
+                model: payload.model || s.audioState?.model || 'htdemucs_6s',
+                errorMessage: payload.errorMessage || null,
+              },
+            };
+          });
+          if (engineRef.current) {
+            engineRef.current.syncSongs(next, payload.songId);
+          }
+          return next;
+        });
+
+        if (payload.type === 'AUDIO_READY') {
+          showToast(`6 faixas prontas para “${matchedTitle || 'música'}”!`);
+        } else if (payload.type === 'AUDIO_FAILED') {
+          showToast(`Falha ao separar faixas de “${matchedTitle || 'música'}”.`);
+        }
+      } catch {
+        // Ignora payload inválido
+      }
+    };
+
+    es.addEventListener('audio-status', handleAudioEvent);
+    es.addEventListener('audio-ready', handleAudioEvent);
+    es.addEventListener('audio-failed', handleAudioEvent);
+
+    return () => {
+      es.close();
+    };
+  }, [user?.id, showToast]);
+
+  // Carrega e decodifica os 6 stems do MinIO quando a música selecionada estiver READY
+  useEffect(() => {
+    const engine = stemEngineRef.current;
+    if (!engine) return undefined;
+
+    const songId = selectedSong?.id;
+    const status = selectedSong?.audioState?.status;
+    if (!songId || status !== 'READY') {
+      engine.clear();
+      setStemsLoading(false);
+      setStemsReadyForId(null);
+      return undefined;
+    }
+
+    if (engine.getLoadedSongId() === songId && engine.hasBuffers()) {
+      setStemsReadyForId(songId);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setStemsLoading(true);
+    setStemsReadyForId(null);
+
+    fetchSongStemsApi(songId)
+      .then((res) => {
+        if (cancelled) return false;
+        return engine.loadStems(songId, res?.stemUrls);
+      })
+      .then((ok) => {
+        if (!cancelled && ok) setStemsReadyForId(songId);
+      })
+      .catch(() => {
+        if (!cancelled) setStemsReadyForId(null);
+      })
+      .finally(() => {
+        if (!cancelled) setStemsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSong?.id, selectedSong?.audioState?.status]);
+
+  // Mantém ganhos (mute/solo/volume), velocidade e play/pause dos stems sincronizados
+  useEffect(() => {
+    stemEngineRef.current?.setMix(stemMix, soloStem);
+  }, [stemMix, soloStem]);
+
+  useEffect(() => {
+    stemEngineRef.current?.setSpeed(speed);
+  }, [speed]);
+
+  useEffect(() => {
+    const engine = stemEngineRef.current;
+    if (!engine) return;
+    if (playing && stemsReadyForId === selectedId && engine.hasBuffers()) {
+      engine.play(timeRef.current, speed);
+    } else {
+      engine.pause();
+    }
+  }, [playing, stemsReadyForId, selectedId, speed]);
+
+  useEffect(() => () => {
+    stemEngineRef.current?.dispose();
+    stemEngineRef.current = null;
+  }, []);
+
   // Metrônomo Web Audio no BPM da música selecionada.
   useEffect(() => {
     if (!metronomeOn || !selectedSong || countInLeft > 0) return undefined;
@@ -388,6 +524,7 @@ export function StudioPage({ user, onLogout }) {
         timeRef.current = next;
         setTime(next);
         player.seek(next);
+        stemEngineRef.current?.seek(next, playing, speed);
       } else if (loaded && !typing && selectedSong && e.key === ' ') {
         e.preventDefault();
         if (countInLeft > 0) {
@@ -506,6 +643,17 @@ export function StudioPage({ user, onLogout }) {
   const handleSeek = (nextTime) => {
     setTime(nextTime);
     player.seek(nextTime);
+    stemEngineRef.current?.seek(nextTime, playing, speed);
+  };
+
+  const handleReprocessAudio = async (songId) => {
+    try {
+      const updated = await reprocessSongAudioApi(songId);
+      setSongs((prev) => prev.map((s) => (s.id === songId ? { ...s, ...updated, lyricsState: s.lyricsState } : s)));
+      showToast('Música reenviada para separação de faixas.');
+    } catch (err) {
+      showToast(err?.message || 'Não foi possível reprocessar o áudio.');
+    }
   };
 
   const handleTogglePlay = () => {
@@ -600,6 +748,7 @@ export function StudioPage({ user, onLogout }) {
     setPlaying(false);
     setSpeedTrainer((st) => ({ ...st, loopCount: 0 }));
     player.sync({ playing: false, currentPassageIndex: index, time: p.a });
+    stemEngineRef.current?.seek(p.a, false, speed);
   };
 
   const handleTogglePassagePlay = (index) => {
@@ -622,6 +771,7 @@ export function StudioPage({ user, onLogout }) {
     if (countInEnabled) {
       startCountInThenPlay(selectedSong.bpm, speed);
     } else {
+      stemEngineRef.current?.seek(startAt, true, speed);
       setPlaying(true);
     }
   };
@@ -944,6 +1094,19 @@ export function StudioPage({ user, onLogout }) {
           onRenameVocalist={handleRenameVocalist}
           onRemoveVocalist={handleRemoveVocalist}
           onGoLive={handleGoLive}
+          stemsLoading={stemsLoading}
+          stemsReady={stemsReadyForId === selectedSong?.id}
+          stemMix={stemMix}
+          soloStem={soloStem}
+          onChangeStemMix={(stemKey, patch) =>
+            setStemMix((prev) => ({ ...prev, [stemKey]: { ...prev[stemKey], ...patch } }))
+          }
+          onToggleStemSolo={(stemKey) => setSoloStem((prev) => (prev === stemKey ? null : stemKey))}
+          onResetStemMix={() => {
+            setSoloStem(null);
+            setStemMix(createDefaultStemMix());
+          }}
+          onReprocessAudio={handleReprocessAudio}
           onPractice={import.meta.env.DEV ? handlePracticeDev : undefined}
           onForget={import.meta.env.DEV ? handleForgetDev : undefined}
         />

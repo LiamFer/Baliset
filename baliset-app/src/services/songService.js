@@ -28,6 +28,13 @@ export function normalizeSongFromApi(raw) {
     duneSeed: raw.duneSeed ?? undefined,
     youtubeUrl: raw.youtubeUrl || null,
     youtubeId: raw.youtubeId || null,
+    audioState: raw.audioState
+      ? {
+          status: raw.audioState.status || 'NONE',
+          model: raw.audioState.model || 'htdemucs_6s',
+          errorMessage: raw.audioState.errorMessage || null,
+        }
+      : { status: 'NONE', model: 'htdemucs_6s', errorMessage: null },
     passages: Array.isArray(raw.passages) ? raw.passages.map((p) => ({ ...p })) : [],
     vocalists: cloneVocalists(raw.vocalists),
     lyricsState: {
@@ -120,6 +127,15 @@ export async function pingPracticeSessionApi(sessionId) {
   return apiFetch(`/api/practice/${sessionId}/ping`, {
     method: 'POST',
   });
+}
+
+export async function fetchSongStemsApi(songId) {
+  return apiFetch(`/api/songs/${songId}/stems`);
+}
+
+export async function reprocessSongAudioApi(songId) {
+  const row = await apiFetch(`/api/songs/${songId}/reprocess`, { method: 'POST' });
+  return normalizeSongFromApi(row);
 }
 
 export async function stopPracticeSessionApi(sessionId, keepalive = false) {

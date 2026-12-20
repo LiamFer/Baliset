@@ -1,5 +1,6 @@
 package com.baliset.song;
 
+import com.baliset.audio.AudioAsset;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -94,6 +95,12 @@ public final class SongDtos {
             List<Map<String, Object>> lines
     ) {}
 
+    public record AudioStateDto(
+            String status,
+            String model,
+            String errorMessage
+    ) {}
+
     public record SongResponse(
             UUID id,
             String title,
@@ -113,7 +120,8 @@ public final class SongDtos {
             String youtubeId,
             List<PassageDto> passages,
             List<Map<String, Object>> vocalists,
-            LyricsStateDto lyricsState
+            LyricsStateDto lyricsState,
+            AudioStateDto audioState
     ) {
         public static SongResponse from(Song s) {
             long agoDays = Math.max(0L, ChronoUnit.DAYS.between(s.getLastPracticedAt(), Instant.now()));
@@ -138,6 +146,15 @@ public final class SongDtos {
                     lines
             );
 
+            AudioAsset asset = s.getAudioAsset();
+            AudioStateDto audioDto = asset != null
+                    ? new AudioStateDto(asset.getStatus().name(), asset.getModelName(), asset.getErrorMessage())
+                    : new AudioStateDto(
+                            s.getYoutubeId() != null && !s.getYoutubeId().isBlank() ? "NONE" : "NONE",
+                            "htdemucs_6s",
+                            null
+                    );
+
             return new SongResponse(
                     s.getId(),
                     s.getTitle(),
@@ -157,7 +174,8 @@ public final class SongDtos {
                     s.getYoutubeId(),
                     passageDtos,
                     vocalists,
-                    lyricsDto
+                    lyricsDto,
+                    audioDto
             );
         }
     }

@@ -28,8 +28,16 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             FilterChain filterChain
     ) throws ServletException, IOException {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+        String token = null;
         if (header != null && header.startsWith("Bearer ")) {
-            String token = header.substring(7).trim();
+            token = header.substring(7).trim();
+        } else if ("/api/events/stream".equals(request.getRequestURI())) {
+            String queryToken = request.getParameter("token");
+            if (queryToken != null && !queryToken.isBlank()) {
+                token = queryToken.trim();
+            }
+        }
+        if (token != null) {
             UserPrincipal principal = jwtService.parseToken(token);
             if (principal != null && userRepository.existsById(principal.id())) {
                 var auth = new UsernamePasswordAuthenticationToken(principal, null, List.of());

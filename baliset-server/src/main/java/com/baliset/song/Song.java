@@ -1,5 +1,6 @@
 package com.baliset.song;
 
+import com.baliset.audio.AudioAsset;
 import com.baliset.auth.User;
 import jakarta.persistence.*;
 import lombok.*;
@@ -68,6 +69,10 @@ public class Song {
 
     @Column(name = "youtube_id", length = 32)
     private String youtubeId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "audio_asset_id")
+    private AudioAsset audioAsset;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
